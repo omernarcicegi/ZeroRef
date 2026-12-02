@@ -79,6 +79,9 @@ class BuildConfiguration(BaseModel):
     core: Core
     defines: tuple[NonEmptyStr, ...] = ()
     include_dirs: tuple[Path, ...] = ()
+    exclude: tuple[NonEmptyStr, ...] = Field(
+        default=(), description="sources not built in this configuration"
+    )
     compiler_options: tuple[NonEmptyStr, ...] = Field(
         default=(), description="TI compiler options used to derive predefined macros"
     )

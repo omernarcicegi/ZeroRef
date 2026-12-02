@@ -296,3 +296,38 @@ def test_unreadable_config_path_is_reported(workspace: Path) -> None:
         load_config(workspace / "cpu1")
 
     assert "cannot read" in caught.value.message
+
+
+def test_project_root_outside_workspace_is_rejected(tmp_path: Path) -> None:
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    (tmp_path / "outside").mkdir()
+    text = MINIMAL.replace('root = "cpu1"', 'root = "../outside"')
+
+    message = load_error(workspace, text)
+
+    assert "projects[0].root: outside the workspace root" in message
+
+
+def test_configuration_exclude_patterns_are_expanded(workspace: Path) -> None:
+    text = MINIMAL + "exclude = ['${PROJECT_ROOT}/flash/*.c', 'legacy/**']\n"
+
+    config = load_config(write_config(workspace, text))
+
+    assert config.projects[0].configurations[0].exclude == (
+        f"{(workspace / 'cpu1').as_posix()}/flash/*.c",
+        "legacy/**",
+    )
+
+
+def test_invalid_configuration_exclude_pattern_is_reported(workspace: Path) -> None:
+    message = load_error(workspace, MINIMAL + "exclude = ['a**']\n")
+
+    assert "projects[0].configurations[0].exclude[0]" in message
+
+
+def test_unresolved_project_root_is_not_reported_as_missing(workspace: Path) -> None:
+    message = load_error(workspace, MINIMAL.replace('root = "cpu1"', 'root = "${NO_SUCH}/cpu1"'))
+
+    assert "NO_SUCH (projects[0].root)" in message
+    assert "directory not found" not in message

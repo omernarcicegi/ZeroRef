@@ -86,10 +86,12 @@ class _Resolver:
         self._environment = environment
         self._unresolved: dict[str, None] = {}
         self._problems: list[str] = []
+        self._root = self._base_dir
 
     def resolve(self) -> WorkspaceConfig:
         config = self._config
         root = self._path(str(config.root), {}, "root")
+        self._root = root
         projects = tuple(
             self._project(f"projects[{index}]", project)
             for index, project in enumerate(config.projects)
@@ -117,8 +119,11 @@ class _Resolver:
     def _project(self, where: str, project: ProjectConfig) -> ProjectConfig:
         unresolved_before = len(self._unresolved)
         root = self._path(str(project.root), {}, f"{where}.root")
-        if len(self._unresolved) == unresolved_before and not root.is_dir():
-            self._problems.append(f"{where}.root: directory not found: {root}")
+        if len(self._unresolved) == unresolved_before:
+            if not root.is_dir():
+                self._problems.append(f"{where}.root: directory not found: {root}")
+            elif not root.is_relative_to(self._root):
+                self._problems.append(f"{where}.root: outside the workspace root {self._root}")
         builtins = {"PROJECT_ROOT": str(root), "PROJECT_LOC": str(root)}
         configurations = tuple(
             self._configuration(f"{where}.configurations[{index}]", configuration, root, builtins)
@@ -153,7 +158,11 @@ class _Resolver:
             for index, argument in enumerate(configuration.extra_args)
         )
         return configuration.model_copy(
-            update={"include_dirs": include_dirs, "extra_args": extra_args}
+            update={
+                "include_dirs": include_dirs,
+                "exclude": self._patterns(configuration.exclude, builtins, f"{where}.exclude"),
+                "extra_args": extra_args,
+            }
         )
 
     def _patterns(
