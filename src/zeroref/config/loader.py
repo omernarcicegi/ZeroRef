@@ -30,6 +30,9 @@ _DICT_KEY_LOCATION = "[key]"
 # pydantic prepends this to messages raised by validators as ValueError.
 _VALUE_ERROR_PREFIX = "Value error, "
 _PARENT_SEGMENT = ".."
+# Variable lookup chains name the table each value came from.
+_PROJECT_TABLE = "project"
+_WORKSPACE_TABLE = "workspace"
 
 
 def load_config(path: Path) -> WorkspaceConfig:
@@ -77,6 +80,12 @@ def _validate(data: dict[str, Any], path: Path) -> WorkspaceConfig:
 
 def _problem_list(heading: str, problems: list[str]) -> str:
     return "\n".join([heading, *(f"  {problem}" for problem in problems)])
+
+
+def _cycle_error(chain: tuple[str, ...], name: str, where: str) -> ConfigError:
+    names = [link.partition(":")[2] for link in chain]
+    cycle = " -> ".join((*names, name))
+    return ConfigError(f"variable cycle {cycle} (used by {where})")
 
 
 @dataclass(frozen=True, slots=True)
@@ -249,12 +258,24 @@ class _Resolver:
     def _lookup(self, name: str, scope: _Scope, where: str, chain: tuple[str, ...]) -> str | None:
         if name in scope.builtins:
             return scope.builtins[name]
-        for table in (scope.project_variables, self._config.variables):
-            if name in table:
-                if name in chain:
-                    cycle = " -> ".join((*chain, name))
-                    raise ConfigError(f"variable cycle {cycle} (used by {where})")
-                return self._expand(table[name], scope, where, (*chain, name))
+        # Chain entries name the table too, so that a project value like
+        # SDK = "${SDK}/f2838x" extends the workspace or environment value it shadows.
+        tables = (
+            (_PROJECT_TABLE, scope.project_variables),
+            (_WORKSPACE_TABLE, self._config.variables),
+        )
+        shadowed = False
+        for table_name, table in tables:
+            if name not in table:
+                continue
+            link = f"{table_name}:{name}"
+            if link not in chain:
+                return self._expand(table[name], scope, where, (*chain, link))
+            if table_name == _WORKSPACE_TABLE:
+                raise _cycle_error(chain, name, where)
+            shadowed = True
+        if name not in self._environment and shadowed:
+            raise _cycle_error(chain, name, where)
         if name in self._environment:
             return self._environment[name]
         self._unresolved[f"{name} ({where})"] = None
