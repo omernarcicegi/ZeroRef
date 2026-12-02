@@ -61,6 +61,11 @@ strict = true
 files = ["src", "tests", "scripts"]
 python_version = "3.11"
 
+[[tool.mypy.overrides]]
+# libclang's Python bindings ship without type information.
+module = ["clang", "clang.*"]
+ignore_missing_imports = true
+
 [tool.coverage.run]
 source = ["zeroref"]
 branch = true
