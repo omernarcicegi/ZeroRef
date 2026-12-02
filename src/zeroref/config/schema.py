@@ -43,6 +43,13 @@ def _check_names(names: Iterable[str], kind: str) -> None:
         raise ValueError(f"at least one {kind} is required")
 
 
+def _check_variable_names(variables: dict[str, str]) -> dict[str, str]:
+    for name in variables:
+        if not _VARIABLE_NAME.fullmatch(name):
+            raise ValueError(f"invalid variable name '{name}'")
+    return variables
+
+
 def _valid_name_glob(pattern: str) -> str:
     if "${" in pattern:
         raise ValueError("variables are not supported in symbol name patterns")
@@ -112,7 +119,15 @@ class ProjectConfig(BaseModel):
     root: Path
     sources: tuple[NonEmptyStr, ...] = DEFAULT_SOURCE_GLOBS
     exclude: tuple[NonEmptyStr, ...] = ()
+    # CCS path and build variables belong to a project, so the same name can
+    # mean a different folder in each project.
+    variables: dict[str, str] = Field(default_factory=dict)
     configurations: tuple[BuildConfiguration, ...]
+
+    @field_validator("variables")
+    @classmethod
+    def _valid_variable_names(cls, value: dict[str, str]) -> dict[str, str]:
+        return _check_variable_names(value)
 
     @field_validator("configurations")
     @classmethod
@@ -153,10 +168,7 @@ class WorkspaceConfig(BaseModel):
     @field_validator("variables")
     @classmethod
     def _valid_variable_names(cls, value: dict[str, str]) -> dict[str, str]:
-        for name in value:
-            if not _VARIABLE_NAME.fullmatch(name):
-                raise ValueError(f"invalid variable name '{name}'")
-        return value
+        return _check_variable_names(value)
 
     @field_validator("projects")
     @classmethod
