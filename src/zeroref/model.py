@@ -29,3 +29,19 @@ class RuleId(StrEnum):
     UNUSED_TYPEDEF = "unused-typedef"
     UNUSED_TAG = "unused-tag"
     UNUSED_ENUM_CONSTANT = "unused-enum-constant"
+
+
+class FileRole(StrEnum):
+    PROJECT = "project"
+    VENDOR = "vendor"
+    GENERATED = "generated"
+    PUBLIC_API = "public_api"
+    EXCLUDED = "excluded"
+
+
+class FileKind(StrEnum):
+    C_SOURCE = "c_source"
+    HEADER = "header"
+    CLA_SOURCE = "cla_source"
+    ASM = "asm"
+    LINKER_CMD = "linker_cmd"
