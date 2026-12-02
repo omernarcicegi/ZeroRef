@@ -1,0 +1,104 @@
+# Pinned third-party corpus for integration tests.
+# Fetch with: uv run python tests/corpus/fetch_corpus.py
+
+schema_version = 1
+repository = "https://github.com/TexasInstruments/c2000ware-core-sdk.git"
+commit = "699b8c6aa190cf7430a36bdcf7f5b1ea2e928063"
+release = "C2000Ware v26.02.00.00.LTS"
+license_note = """\
+Texas Instruments code under TI license terms (see docs/manifest.html in the corpus). \
+It is downloaded into the local cache for testing only and is never redistributed \
+or committed to this repository."""
+
+sparse_paths = [
+    "driverlib/f2838x",
+    "device_support/f2838x",
+    "libraries/communications/usb/f2838x",
+]
+
+# expect_complete_parse = false marks groups whose projects depend on files that are
+# not part of the core SDK (generated SysConfig output or separate TI repositories).
+
+[[example_group]]
+path = "driverlib/f2838x/examples/c28x_dual/ipc"
+cores = ["c28x"]
+purpose = "CPU1/CPU2 inter-processor communication with shared data"
+expect_complete_parse = true
+
+[[example_group]]
+path = "driverlib/f2838x/examples/c28x_cm/ipc"
+cores = ["c28x", "cm"]
+purpose = "C28x/CM inter-processor communication across architectures"
+expect_complete_parse = true
+
+[[example_group]]
+path = "driverlib/f2838x/examples/c28x/cla"
+cores = ["c28x", "cla"]
+purpose = "CLA tasks sharing variables with the CPU through memory sections"
+expect_complete_parse = true
+
+[[example_group]]
+path = "driverlib/f2838x/examples/c28x_dual/cla"
+cores = ["c28x", "cla"]
+purpose = "CLA usage in a dual-core CPU1/CPU2 workspace"
+expect_complete_parse = true
+
+[[example_group]]
+path = "device_support/f2838x/examples/cpu1/cla"
+cores = ["c28x", "cla"]
+purpose = "Bitfield register headers combined with CLA code"
+expect_complete_parse = true
+
+[[example_group]]
+path = "device_support/f2838x/examples/cpu1/sdfm"
+cores = ["c28x", "cla"]
+purpose = "Bitfield register structs, CLA and filter configuration structs"
+expect_complete_parse = true
+
+[[example_group]]
+path = "device_support/f2838x/examples/cpu1/epwm"
+cores = ["c28x"]
+purpose = "Bitfield register access patterns (union all/bit)"
+expect_complete_parse = true
+
+[[example_group]]
+path = "device_support/f2838x/examples/cpu1/emif"
+cores = ["c28x"]
+purpose = "External memory interface with assembly sources"
+expect_complete_parse = true
+
+[[example_group]]
+path = "driverlib/f2838x/examples/c28x/usb"
+cores = ["c28x"]
+purpose = "Largest C28x example code base built on the USB library"
+expect_complete_parse = false
+
+[[example_group]]
+path = "driverlib/f2838x/examples/c28x/fsi"
+cores = ["c28x", "cla"]
+purpose = "Large driverlib examples with CLA and SysConfig-generated code"
+expect_complete_parse = false
+
+[[example_group]]
+path = "driverlib/f2838x/examples/c28x/sdfm"
+cores = ["c28x", "cla"]
+purpose = "Driverlib peripheral configuration with CLA filtering"
+expect_complete_parse = true
+
+[[example_group]]
+path = "driverlib/f2838x/examples/c28x/mcan"
+cores = ["c28x"]
+purpose = "CAN-FD message RAM structures and element layouts"
+expect_complete_parse = true
+
+[[example_group]]
+path = "driverlib/f2838x/examples/cm/usb"
+cores = ["c28x", "cm"]
+purpose = "Arm Cortex-M4 USB examples with C28x configuration projects"
+expect_complete_parse = false
+
+[[example_group]]
+path = "driverlib/f2838x/examples/cm/ethernet"
+cores = ["c28x", "cm"]
+purpose = "Arm Cortex-M4 Ethernet examples with descriptor structures"
+expect_complete_parse = true
