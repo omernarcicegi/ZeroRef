@@ -1,9 +1,10 @@
 """Load ``zeroref.toml``, then resolve variables and paths."""
 
 import os
+import posixpath
 import re
 import tomllib
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -11,7 +12,7 @@ from pydantic import ValidationError
 
 from zeroref.config.schema import BuildConfiguration, ProjectConfig, WorkspaceConfig
 from zeroref.errors import ConfigError
-from zeroref.globs import GlobError, compile_glob
+from zeroref.globs import GlobError, compile_glob, escape_glob, is_absolute_pattern
 
 CONFIG_FILE_NAME = "zeroref.toml"
 
@@ -20,6 +21,7 @@ _VARIABLE_REFERENCE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
 _DICT_KEY_LOCATION = "[key]"
 # pydantic prepends this to messages raised by validators as ValueError.
 _VALUE_ERROR_PREFIX = "Value error, "
+_PARENT_SEGMENT = ".."
 
 
 def load_config(path: Path) -> WorkspaceConfig:
@@ -99,8 +101,14 @@ class _Resolver:
         baseline = (
             None if config.baseline is None else self._path(str(config.baseline), {}, "baseline")
         )
+        workspace_globs = {
+            field: self._patterns(getattr(config, field), {}, field, root)
+            for field in ("vendor", "exclude", "public_api")
+        }
         self._raise_if_invalid()
-        return config.model_copy(update={"root": root, "projects": projects, "baseline": baseline})
+        return config.model_copy(
+            update={"root": root, "projects": projects, "baseline": baseline, **workspace_globs}
+        )
 
     def _raise_if_invalid(self) -> None:
         sections: list[str] = []
@@ -132,8 +140,8 @@ class _Resolver:
         return project.model_copy(
             update={
                 "root": root,
-                "sources": self._patterns(project.sources, builtins, f"{where}.sources"),
-                "exclude": self._patterns(project.exclude, builtins, f"{where}.exclude"),
+                "sources": self._patterns(project.sources, builtins, f"{where}.sources", root),
+                "exclude": self._patterns(project.exclude, builtins, f"{where}.exclude", root),
                 "configurations": configurations,
             }
         )
@@ -153,26 +161,44 @@ class _Resolver:
             self._path(str(directory), builtins, f"{where}.include_dirs[{index}]")
             for index, directory in enumerate(configuration.include_dirs)
         )
-        extra_args = tuple(
-            self._expand(argument, builtins, f"{where}.extra_args[{index}]", ())
-            for index, argument in enumerate(configuration.extra_args)
-        )
+        exclude = self._patterns(configuration.exclude, builtins, f"{where}.exclude", project_root)
         return configuration.model_copy(
             update={
                 "include_dirs": include_dirs,
-                "exclude": self._patterns(configuration.exclude, builtins, f"{where}.exclude"),
-                "extra_args": extra_args,
+                "exclude": exclude,
+                "defines": self._texts(configuration.defines, builtins, f"{where}.defines"),
+                "compiler_options": self._texts(
+                    configuration.compiler_options, builtins, f"{where}.compiler_options"
+                ),
+                "extra_args": self._texts(
+                    configuration.extra_args, builtins, f"{where}.extra_args"
+                ),
             }
         )
 
-    def _patterns(
-        self, patterns: tuple[str, ...], builtins: Mapping[str, str], where: str
+    def _texts(
+        self, texts: tuple[str, ...], builtins: Mapping[str, str], where: str
     ) -> tuple[str, ...]:
+        return tuple(
+            self._expand(text, builtins, f"{where}[{index}]", ())
+            for index, text in enumerate(texts)
+        )
+
+    def _patterns(
+        self, patterns: tuple[str, ...], builtins: Mapping[str, str], where: str, base: Path
+    ) -> tuple[str, ...]:
+        """Expand variables in glob patterns; ``..`` segments make a pattern absolute."""
         expanded_patterns: list[str] = []
         for index, pattern in enumerate(patterns):
             location = f"{where}[{index}]"
-            # Expanded variables carry native separators; globs always use '/'.
-            expanded = self._expand(pattern, builtins, location, ()).replace("\\", "/")
+            # Variable values are paths, so their characters must match literally.
+            # They also carry native separators, while globs always use '/'.
+            expanded = self._expand(pattern, builtins, location, (), escape_glob)
+            expanded = expanded.replace("\\", "/")
+            if _PARENT_SEGMENT in expanded.split("/"):
+                if not is_absolute_pattern(expanded):
+                    expanded = f"{escape_glob(base.as_posix())}/{expanded}"
+                expanded = posixpath.normpath(expanded)
             try:
                 compile_glob(expanded)
             except GlobError as error:
@@ -187,11 +213,16 @@ class _Resolver:
         return path.resolve()
 
     def _expand(
-        self, text: str, builtins: Mapping[str, str], where: str, chain: tuple[str, ...]
+        self,
+        text: str,
+        builtins: Mapping[str, str],
+        where: str,
+        chain: tuple[str, ...],
+        quote: Callable[[str], str] = str,
     ) -> str:
         def substitute(match: re.Match[str]) -> str:
             value = self._lookup(match.group(1), builtins, where, chain)
-            return match.group(0) if value is None else value
+            return match.group(0) if value is None else quote(value)
 
         return _VARIABLE_REFERENCE.sub(substitute, text)
 

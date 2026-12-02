@@ -4,6 +4,7 @@ import pytest
 
 from zeroref.config.loader import load_config
 from zeroref.errors import ConfigError
+from zeroref.globs import compile_glob, escape_glob
 from zeroref.model import Core, Language, RuleId
 
 PROJECT_HEADER = """\
@@ -331,3 +332,67 @@ def test_unresolved_project_root_is_not_reported_as_missing(workspace: Path) -> 
 
     assert "NO_SUCH (projects[0].root)" in message
     assert "directory not found" not in message
+
+
+def test_variable_values_with_glob_characters_match_literally(tmp_path: Path) -> None:
+    workspace = tmp_path.resolve() / "ws [v2]"
+    (workspace / "cpu1/src").mkdir(parents=True)
+    text = MINIMAL.replace(
+        'root = "cpu1"\n', "root = 'cpu1'\nsources = ['${PROJECT_ROOT}/src/*.c']\n"
+    )
+
+    config = load_config(write_config(workspace, text))
+
+    (pattern,) = config.projects[0].sources
+    assert compile_glob(pattern).matches((workspace / "cpu1/src/main.c").as_posix())
+
+
+@pytest.mark.parametrize("pattern", ["../shared/*.c", "${PROJECT_ROOT}/../shared/*.c"])
+def test_parent_segments_in_patterns_are_resolved(workspace: Path, pattern: str) -> None:
+    text = MINIMAL.replace('root = "cpu1"\n', f"root = 'cpu1'\nsources = ['{pattern}']\n")
+
+    config = load_config(write_config(workspace, text))
+
+    assert config.projects[0].sources == (f"{escape_glob(workspace.as_posix())}/shared/*.c",)
+
+
+def test_workspace_globs_expand_variables(workspace: Path) -> None:
+    sdk = (workspace / "sdk").as_posix()
+    text = "vendor = ['${SDK}/**']\n" + MINIMAL + f"[variables]\nSDK = '{sdk}'\n"
+
+    config = load_config(write_config(workspace, text))
+
+    assert config.vendor == (f"{escape_glob(sdk)}/**",)
+
+
+def test_unresolved_variable_in_workspace_glob_is_reported(workspace: Path) -> None:
+    message = load_error(workspace, "public_api = ['${API_DIR}/*.h']\n" + MINIMAL)
+
+    assert "API_DIR (public_api[0])" in message
+
+
+def test_name_patterns_reject_variables(workspace: Path) -> None:
+    message = load_error(workspace, MINIMAL + "[keep]\nnames = ['${PREFIX}*']\n")
+
+    assert "  keep.names[0]: " in message
+
+
+def test_defines_and_compiler_options_expand_variables(workspace: Path) -> None:
+    text = (
+        MINIMAL
+        + "defines = ['BOARD=${BOARD}']\ncompiler_options = ['--silicon_version=${CPU}']\n"
+        + "[variables]\nBOARD = 'launchpad'\nCPU = '28'\n"
+    )
+
+    config = load_config(write_config(workspace, text))
+
+    configuration = config.projects[0].configurations[0]
+    assert configuration.defines == ("BOARD=launchpad",)
+    assert configuration.compiler_options == ("--silicon_version=28",)
+
+
+@pytest.mark.parametrize("name", [".", "..", "a/b", "a\\\\b"])
+def test_configuration_name_must_be_a_single_folder_name(workspace: Path, name: str) -> None:
+    message = load_error(workspace, MINIMAL.replace('name = "CPU1_RAM"', f'name = "{name}"'))
+
+    assert "  projects[0].configurations[0].name: " in message

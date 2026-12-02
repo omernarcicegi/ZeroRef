@@ -43,8 +43,15 @@ def _check_names(names: Iterable[str], kind: str) -> None:
         raise ValueError(f"at least one {kind} is required")
 
 
+def _valid_name_glob(pattern: str) -> str:
+    if "${" in pattern:
+        raise ValueError("variables are not supported in symbol name patterns")
+    return _valid_glob(pattern)
+
+
 NonEmptyStr = Annotated[str, Field(min_length=1)]
 Glob = Annotated[str, AfterValidator(_valid_glob)]
+NameGlob = Annotated[str, AfterValidator(_valid_name_glob)]
 
 _SCHEMA = ConfigDict(extra="forbid", frozen=True)
 
@@ -69,7 +76,7 @@ class GeneralConfig(BaseModel):
 class KeepConfig(BaseModel):
     model_config = _SCHEMA
 
-    names: tuple[Glob, ...] = DEFAULT_KEEP_NAMES
+    names: tuple[NameGlob, ...] = DEFAULT_KEEP_NAMES
 
 
 class BuildConfiguration(BaseModel):
@@ -88,6 +95,14 @@ class BuildConfiguration(BaseModel):
     extra_args: tuple[str, ...] = ()
     target: str | None = None
     std: NonEmptyStr = DEFAULT_C_STANDARD
+
+    @field_validator("name")
+    @classmethod
+    def _single_folder_name(cls, value: str) -> str:
+        # The name is also the build directory below the project root.
+        if value in {".", ".."} or "/" in value or "\\" in value:
+            raise ValueError("must be a single folder name, as it names the build directory")
+        return value
 
 
 class ProjectConfig(BaseModel):
@@ -119,7 +134,7 @@ class WorkspaceConfig(BaseModel):
     vendor: tuple[Glob, ...] = DEFAULT_VENDOR_GLOBS
     exclude: tuple[Glob, ...] = ()
     public_api: tuple[Glob, ...] = ()
-    layout_sensitive: tuple[Glob, ...] = ()
+    layout_sensitive: tuple[NameGlob, ...] = ()
     keep: KeepConfig = KeepConfig()
     entry_points: tuple[NonEmptyStr, ...] = DEFAULT_ENTRY_POINTS
     rules: dict[RuleId, bool] = Field(default_factory=dict)
