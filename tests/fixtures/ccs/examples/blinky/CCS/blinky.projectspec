@@ -1,0 +1,41 @@
+<projectSpec>
+  <project
+        name="blinky_cpu1"
+        device="TMS320F28388D"
+        cgtVersion="22.6.0.LTS"
+        products="sysconfig;C2000WARE"
+        outputFormat="ELF"
+        enableSysConfigTool="true"
+        compilerBuildOptions="-v28 -ml -mt --float_support=fpu64"
+        >
+    <configuration name="CPU1_RAM" compilerBuildOptions="--opt_level=off -I${PROJECT_ROOT}/device -I${DLIB_ROOT} -I${PROJECT_ROOT}/device/driverlib/inc --cla_support=cla2 --define RAM --define=DEBUG -DCPU1 --diag_warning=225" linkerBuildOptions="--stack_size=0x100" />
+    <configuration name="CPU1_FLASH" compilerBuildOptions="--opt_level=off -I${PROJECT_ROOT}/device -I${DLIB_ROOT} --define=_FLASH -DCPU1 --tmu_support=tmu0" linkerBuildOptions="--stack_size=0x100" />
+    <pathVariable name="DLIB_ROOT" path="../../driverlib/" scope="project" />
+    <pathVariable name="EXAMPLES_ROOT" path="../.." scope="project" />
+    <pathVariable name="SDK_ROOT" path="${COM_TI_C2000WARE_INSTALL_DIR}" scope="project" />
+    <buildVariable name="GENERATE_DIAGRAM" value="0" />
+    <file action="copy" path="../../device/device.h" targetDirectory="device" />
+    <file action="copy" path="../../device/device.c" targetDirectory="device" />
+    <file action="copy" path="../../device/pinmux.h" targetDirectory="device" />
+    <file action="copy" path="../../cmd/ram.cmd" targetDirectory="" applicableConfigurations="CPU1_RAM" />
+    <file action="copy" path="../../cmd/flash.cmd" targetDirectory="" applicableConfigurations="CPU1_FLASH,CPU1_EXTRA" />
+    <file action="copy" path="../../driverlib/" targetDirectory="device" excludeFromBuild="True" />
+    <file action="link" path="${DLIB_ROOT}/ccs/Debug/driverlib.lib" targetDirectory="" />
+    <file action="copy" path="../blinky_cpu1.c" targetDirectory="" />
+    <file action="copy" path="../blinky.syscfg" targetDirectory="" />
+    <file action="copy" path="local.h" targetDirectory="" />
+  </project>
+  <project
+        name="blinky_cm"
+        device="Cortex M.TMS320F28388D"
+        cgtVersion="20.2.7.LTS"
+        products="C2000WARE"
+        endianness="little"
+        >
+    <configuration name="CM_RAM" compilerBuildOptions="--opt_level=off -I${PROJECT_ROOT}/device --define=DEBUG --float_support=none -mv7M4 -me" linkerBuildOptions="--stack_size=512" />
+    <pathVariable name="DLIB_ROOT" path="../../driverlib_cm/" scope="project" />
+    <file action="copy" path="../../device/cm.h" targetDirectory="device" />
+    <file action="link" path="${DLIB_ROOT}/inc/hw_cm.h" targetDirectory="device" />
+    <file action="copy" path="../blinky_cm.c" targetDirectory="" />
+  </project>
+</projectSpec>

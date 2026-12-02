@@ -3,7 +3,7 @@
 import os
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePath
 
 from zeroref.config.schema import BuildConfiguration, ProjectConfig, WorkspaceConfig
 from zeroref.globs import Glob, compile_glob, is_absolute_pattern, split_static_prefix
@@ -23,6 +23,11 @@ _SYSCONFIG_DIRECTORY = "syscfg"
 _DOUBLE_STAR = "**"
 
 DirectoryFilter = Callable[[Path], bool]
+
+
+def file_kind(path: PurePath) -> FileKind | None:
+    """The kind of a file by its extension, or ``None`` if ZeroRef does not read it."""
+    return _KIND_BY_SUFFIX.get(path.suffix.lower())
 
 
 @dataclass(frozen=True, slots=True)
@@ -116,7 +121,7 @@ def _project_files(
     walked_paths: dict[Path, Path] = {}
     for path in sorted(candidates, key=_sort_key):
         walked = candidates[path]
-        kind = _KIND_BY_SUFFIX.get(path.suffix.lower())
+        kind = file_kind(path)
         if kind is None or _is_excluded(exclude, path, walked, project.root):
             continue
         role = classifier.role_of(path)

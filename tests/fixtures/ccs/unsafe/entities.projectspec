@@ -1,0 +1,12 @@
+<?xml version="1.0"?>
+<!DOCTYPE projectSpec [
+  <!ENTITY a "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa">
+  <!ENTITY b "&a;&a;&a;&a;&a;&a;&a;&a;&a;&a;&a;&a;&a;&a;&a;&a;">
+  <!ENTITY c "&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;">
+  <!ENTITY d "&c;&c;&c;&c;&c;&c;&c;&c;&c;&c;&c;&c;&c;&c;&c;&c;">
+]>
+<projectSpec>
+  <project name="&d;" device="TMS320F28388D">
+    <configuration name="CPU1_RAM" compilerBuildOptions="-v28" />
+  </project>
+</projectSpec>

@@ -19,7 +19,7 @@ DEFAULT_VENDOR_GLOBS = ("**/device_support/**", "**/driverlib/**")
 DEFAULT_KEEP_NAMES = ("rsvd*", "reserved*")
 DEFAULT_ENTRY_POINTS = ("main", "c_int00", "_c_int00", "_system_pre_init", "code_start")
 
-_VARIABLE_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+VARIABLE_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
 
 def _valid_glob(pattern: str) -> str:
@@ -45,7 +45,7 @@ def _check_names(names: Iterable[str], kind: str) -> None:
 
 def _check_variable_names(variables: dict[str, str]) -> dict[str, str]:
     for name in variables:
-        if not _VARIABLE_NAME.fullmatch(name):
+        if not VARIABLE_NAME.fullmatch(name):
             raise ValueError(f"invalid variable name '{name}'")
     return variables
 
