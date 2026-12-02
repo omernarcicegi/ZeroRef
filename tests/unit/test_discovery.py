@@ -117,7 +117,7 @@ def test_cla_sources_are_compiled_for_the_cla_core(workspace: Path) -> None:
 
 
 def test_build_output_is_skipped_except_sysconfig_output(workspace: Path) -> None:
-    touch(workspace / "cpu1", "main.c", "CPU1_RAM/stale.c", "Debug/old.c")
+    touch(workspace / "cpu1", "main.c", "CPU1_RAM/stale.c")
     touch(workspace / "cpu1", "CPU1_RAM/syscfg/board.c", "CPU1_FLASH/syscfg/board.c")
 
     source_set = discover_sources(make_config(workspace, configurations=(RAM, FLASH)))
@@ -245,3 +245,75 @@ def test_absolute_configuration_exclude_pattern(workspace: Path) -> None:
     source_set = discover_sources(make_config(workspace, configurations=(ram,)))
 
     assert relative_jobs(source_set, workspace) == [("CPU1_RAM", "cpu1/main.c", Core.C28X)]
+
+
+def test_folders_named_like_other_build_outputs_are_discovered(workspace: Path) -> None:
+    touch(workspace / "cpu1", "debug/trace.c", "Release/notes.h")
+
+    source_set = discover_sources(make_config(workspace))
+
+    assert relative_files(source_set, workspace) == {
+        "cpu1/Release/notes.h": FileRole.PROJECT,
+        "cpu1/debug/trace.c": FileRole.PROJECT,
+    }
+
+
+def symlink_or_skip(link: Path, target: Path) -> None:
+    try:
+        link.symlink_to(target, target_is_directory=target.is_dir())
+    except OSError as error:  # Windows without developer mode cannot create symlinks.
+        pytest.skip(f"symlinks unavailable: {error}")
+
+
+def test_symlinked_directory_is_followed(workspace: Path) -> None:
+    shared = workspace.parent / "shared"
+    touch(shared, "util.c")
+    symlink_or_skip(workspace / "cpu1/common", shared)
+
+    source_set = discover_sources(make_config(workspace))
+
+    assert [file.path for file in source_set.files] == [shared / "util.c"]
+
+
+def test_symlink_cycle_is_walked_once(workspace: Path) -> None:
+    touch(workspace / "cpu1", "app.c")
+    symlink_or_skip(workspace / "cpu1/loop", workspace / "cpu1")
+
+    source_set = discover_sources(make_config(workspace))
+
+    assert relative_files(source_set, workspace) == {"cpu1/app.c": FileRole.PROJECT}
+
+
+def test_exclude_matches_the_linked_path_of_a_file(workspace: Path) -> None:
+    outside = workspace.parent / "legacy.c"
+    touch(workspace.parent, "legacy.c")
+    touch(workspace / "cpu1", "main.c")
+    (workspace / "cpu1/src").mkdir()
+    symlink_or_skip(workspace / "cpu1/src/legacy.c", outside)
+    ram = RAM | {"exclude": ["src/legacy.c"]}
+
+    source_set = discover_sources(make_config(workspace, configurations=(ram,)))
+
+    assert relative_jobs(source_set, workspace) == [("CPU1_RAM", "cpu1/main.c", Core.C28X)]
+
+
+def test_absolute_workspace_glob_matches_files_inside_workspace(workspace: Path) -> None:
+    touch(workspace / "cpu1", "sdk/adc.c", "app.c")
+    vendor = [f"{(workspace / 'cpu1/sdk').as_posix()}/**"]
+
+    source_set = discover_sources(make_config(workspace, vendor=vendor))
+
+    assert relative_files(source_set, workspace) == {
+        "cpu1/app.c": FileRole.PROJECT,
+        "cpu1/sdk/adc.c": FileRole.VENDOR,
+    }
+
+
+def test_literal_sources_that_do_not_exist_are_reported(workspace: Path) -> None:
+    touch(workspace / "cpu1", "app.c")
+    gone = (workspace.parent / "sdk/gone.c").as_posix()
+    sources = ["app.c", "lib/missing.c", gone, "src/*.c"]
+
+    source_set = discover_sources(make_config(workspace, project={"sources": sources}))
+
+    assert source_set.missing_sources == (("cpu1", "lib/missing.c"), ("cpu1", gone))

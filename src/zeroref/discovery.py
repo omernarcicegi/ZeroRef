@@ -1,12 +1,12 @@
 """Find the source files of each project and the translation units to compile."""
 
 import os
-from collections.abc import Callable, Iterable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
 from zeroref.config.schema import BuildConfiguration, ProjectConfig, WorkspaceConfig
-from zeroref.globs import Glob, compile_glob, is_absolute_pattern
+from zeroref.globs import Glob, compile_glob, is_absolute_pattern, split_static_prefix
 from zeroref.model import Core, FileKind, FileRole
 
 _KIND_BY_SUFFIX = {
@@ -18,12 +18,8 @@ _KIND_BY_SUFFIX = {
     ".cmd": FileKind.LINKER_CMD,
 }
 _COMPILED_KINDS = frozenset({FileKind.C_SOURCE, FileKind.CLA_SOURCE})
-# CCS writes build output to a folder named after the configuration; these two
-# names are common leftovers from older or hand-made projects.
-_EXTRA_BUILD_DIRECTORY_NAMES = ("Debug", "Release")
 # SysConfig output is generated source that is part of every build.
 _SYSCONFIG_DIRECTORY = "syscfg"
-_GLOB_CHARACTERS = frozenset("*?[")
 _DOUBLE_STAR = "**"
 
 DirectoryFilter = Callable[[Path], bool]
@@ -55,17 +51,18 @@ class FileClassifier:
     public_api: tuple[Glob, ...]
     build_directories: tuple[Path, ...]
 
+    def is_excluded(self, path: Path) -> bool:
+        return _matches_path(self.exclude, path, self.root)
+
     def role_of(self, path: Path) -> FileRole:
-        inside = path.is_relative_to(self.root)
-        text = path.relative_to(self.root).as_posix() if inside else path.as_posix()
-        if _matches_any(self.exclude, text):
+        if self.is_excluded(path):
             return FileRole.EXCLUDED
         # Files outside the workspace are never reported or modified.
-        if not inside or _matches_any(self.vendor, text):
+        if not path.is_relative_to(self.root) or _matches_path(self.vendor, path, self.root):
             return FileRole.VENDOR
         if any(path.is_relative_to(directory) for directory in self.build_directories):
             return FileRole.GENERATED
-        if _matches_any(self.public_api, text):
+        if _matches_path(self.public_api, path, self.root):
             return FileRole.PUBLIC_API
         return FileRole.PROJECT
 
@@ -75,6 +72,8 @@ class SourceSet:
     files: tuple[SourceFile, ...]
     jobs: tuple[CompileJob, ...]
     classifier: FileClassifier
+    # (project, pattern) for wildcard-free source patterns that name no existing file.
+    missing_sources: tuple[tuple[str, str], ...] = ()
 
     def role_of(self, path: Path) -> FileRole:
         return self.classifier.role_of(path)
@@ -94,27 +93,43 @@ def discover_sources(config: WorkspaceConfig) -> SourceSet:
     )
     files: list[SourceFile] = []
     jobs: list[CompileJob] = []
+    missing: list[tuple[str, str]] = []
     for project in config.projects:
-        project_files = _project_files(project, classifier)
+        project_files, walked_paths = _project_files(project, classifier)
         files.extend(project_files)
-        jobs.extend(_project_jobs(project, project_files))
-    return SourceSet(tuple(files), tuple(jobs), classifier)
+        jobs.extend(_project_jobs(project, project_files, walked_paths))
+        missing.extend((project.name, pattern) for pattern in _missing_literal_sources(project))
+    return SourceSet(tuple(files), tuple(jobs), classifier, tuple(missing))
 
 
-def _project_files(project: ProjectConfig, classifier: FileClassifier) -> list[SourceFile]:
+def _project_files(
+    project: ProjectConfig, classifier: FileClassifier
+) -> tuple[list[SourceFile], dict[Path, Path]]:
+    """Return the project's files and, for each, the path it was reached through.
+
+    Files are identified by their real path. Exclude patterns are also checked
+    against the walked path, which differs when the file is reached through a link.
+    """
     exclude = _compile_all(project.exclude)
+    candidates = _candidate_paths(project)
     files: list[SourceFile] = []
-    for path in sorted(_candidate_paths(project), key=_sort_key):
+    walked_paths: dict[Path, Path] = {}
+    for path in sorted(candidates, key=_sort_key):
+        walked = candidates[path]
         kind = _KIND_BY_SUFFIX.get(path.suffix.lower())
-        if kind is None or _is_excluded(exclude, path, project.root):
+        if kind is None or _is_excluded(exclude, path, walked, project.root):
             continue
         role = classifier.role_of(path)
-        if role is not FileRole.EXCLUDED:
-            files.append(SourceFile(path, project.name, role, kind))
-    return files
+        if role is FileRole.EXCLUDED or classifier.is_excluded(walked):
+            continue
+        files.append(SourceFile(path, project.name, role, kind))
+        walked_paths[path] = walked
+    return files, walked_paths
 
 
-def _project_jobs(project: ProjectConfig, files: Sequence[SourceFile]) -> list[CompileJob]:
+def _project_jobs(
+    project: ProjectConfig, files: Sequence[SourceFile], walked_paths: Mapping[Path, Path]
+) -> list[CompileJob]:
     jobs: list[CompileJob] = []
     for configuration in project.configurations:
         exclude = _compile_all(configuration.exclude)
@@ -124,61 +139,81 @@ def _project_jobs(project: ProjectConfig, files: Sequence[SourceFile]) -> list[C
                 continue
             if file.role is FileRole.GENERATED and not file.path.is_relative_to(build_directory):
                 continue
-            if _is_excluded(exclude, file.path, project.root):
+            if _is_excluded(exclude, file.path, walked_paths[file.path], project.root):
                 continue
             core = Core.CLA if file.kind is FileKind.CLA_SOURCE else configuration.core
             jobs.append(CompileJob(project.name, configuration, file.path, core))
     return jobs
 
 
-def _candidate_paths(project: ProjectConfig) -> set[Path]:
+def _missing_literal_sources(project: ProjectConfig) -> Iterator[str]:
+    for pattern in project.sources:
+        literal, rest = split_static_prefix(pattern)
+        if rest:
+            continue
+        path = Path(literal) if is_absolute_pattern(pattern) else project.root / literal
+        if not path.is_file():
+            yield pattern
+
+
+def _candidate_paths(project: ProjectConfig) -> dict[Path, Path]:
+    """Map the real path of every matching file to the path it was found at."""
     build_names = {configuration.name.casefold() for configuration in project.configurations}
-    skipped_names = build_names | {name.casefold() for name in _EXTRA_BUILD_DIRECTORY_NAMES}
 
     def skip_build_output(directory: Path) -> bool:
-        return directory.parent == project.root and directory.name.casefold() in skipped_names
+        return directory.parent == project.root and directory.name.casefold() in build_names
 
-    candidates: set[Path] = set()
+    found: list[Path] = []
     relative = [
         compile_glob(pattern) for pattern in project.sources if not is_absolute_pattern(pattern)
     ]
     if relative:
-        for path in _walk(project.root, None, skip_build_output):
-            if _matches_any(relative, path.relative_to(project.root).as_posix()):
-                candidates.add(path.resolve())
+        found.extend(
+            path
+            for path in _walk(project.root, None, skip_build_output)
+            if _matches_any(relative, path.relative_to(project.root).as_posix())
+        )
     for pattern in project.sources:
         if is_absolute_pattern(pattern):
-            candidates.update(_absolute_matches(pattern, skip_build_output))
+            found.extend(_absolute_matches(pattern, skip_build_output))
     for configuration in project.configurations:
         sysconfig_output = project.root / configuration.name / _SYSCONFIG_DIRECTORY
-        candidates.update(
-            path.resolve() for path in _walk(sysconfig_output, None, lambda _directory: False)
-        )
+        found.extend(_walk(sysconfig_output, None, lambda _directory: False))
+    candidates: dict[Path, Path] = {}
+    for path in found:
+        candidates.setdefault(path.resolve(), path)
     return candidates
 
 
 def _absolute_matches(pattern: str, skip: DirectoryFilter) -> Iterator[Path]:
-    glob = compile_glob(pattern)
-    segments = pattern.split("/")
-    static_count = next(
-        (index for index, segment in enumerate(segments) if _GLOB_CHARACTERS & set(segment)),
-        len(segments),
-    )
-    base = Path("/".join(segments[:static_count]) or "/")
-    if base.is_file():
-        yield base.resolve()
+    base_text, rest = split_static_prefix(pattern)
+    base = Path(base_text)
+    if not rest:
+        if base.is_file():
+            yield base
         return
-    remaining = segments[static_count:]
-    max_depth = None if _DOUBLE_STAR in remaining else max(len(remaining) - 1, 0)
+    glob = compile_glob(pattern)
+    rest_segments = rest.split("/")
+    max_depth = None if _DOUBLE_STAR in rest_segments else len(rest_segments) - 1
     for path in _walk(base, max_depth, skip):
         if glob.matches(path.as_posix()):
-            yield path.resolve()
+            yield path
 
 
 def _walk(directory: Path, max_depth: int | None, skip: DirectoryFilter) -> Iterator[Path]:
-    """Yield files below ``directory`` in sorted order, skipping hidden directories."""
-    for current, directory_names, file_names in os.walk(directory):
+    """Yield files below ``directory`` in sorted order.
+
+    Hidden directories are skipped. Directory links are followed, but every
+    real directory is visited once, so a link cycle cannot loop forever.
+    """
+    visited: set[Path] = set()
+    for current, directory_names, file_names in os.walk(directory, followlinks=True):
         current_path = Path(current)
+        real_path = current_path.resolve()
+        if real_path in visited:
+            directory_names.clear()
+            continue
+        visited.add(real_path)
         depth = len(current_path.relative_to(directory).parts)
         if max_depth is not None and depth >= max_depth:
             directory_names.clear()
@@ -192,16 +227,21 @@ def _walk(directory: Path, max_depth: int | None, skip: DirectoryFilter) -> Iter
             yield current_path / name
 
 
-def _is_excluded(globs: Sequence[Glob], path: Path, project_root: Path) -> bool:
-    for glob in globs:
-        if is_absolute_pattern(glob.pattern):
-            if glob.matches(path.as_posix()):
-                return True
-        elif path.is_relative_to(project_root) and glob.matches(
-            path.relative_to(project_root).as_posix()
-        ):
-            return True
-    return False
+def _is_excluded(globs: Sequence[Glob], path: Path, walked: Path, project_root: Path) -> bool:
+    return _matches_path(globs, path, project_root) or _matches_path(globs, walked, project_root)
+
+
+def _matches_path(globs: Iterable[Glob], path: Path, base: Path) -> bool:
+    """Match absolute patterns against the absolute path, others against the path below ``base``.
+
+    A file outside ``base`` is matched by its absolute path, so a relative pattern
+    like ``**/driverlib/**`` also covers an SDK installed elsewhere.
+    """
+    absolute = path.as_posix()
+    relative = path.relative_to(base).as_posix() if path.is_relative_to(base) else absolute
+    return any(
+        glob.matches(absolute if is_absolute_pattern(glob.pattern) else relative) for glob in globs
+    )
 
 
 def _matches_any(globs: Iterable[Glob], text: str) -> bool:
