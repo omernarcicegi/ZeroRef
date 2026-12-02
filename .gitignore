@@ -1,0 +1,28 @@
+# Test corpus cache (third-party code, not redistributed)
+.corpus-cache/
+
+# Tool runtime artifacts
+.zeroref-backup/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+dist/
+build/
+
+# Test and coverage output
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
