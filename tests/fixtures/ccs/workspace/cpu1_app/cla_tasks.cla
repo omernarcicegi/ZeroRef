@@ -1,0 +1,3 @@
+__interrupt void cla_task1(void)
+{
+}

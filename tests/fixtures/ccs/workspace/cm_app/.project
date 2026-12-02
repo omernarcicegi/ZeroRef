@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<projectDescription>
+	<name>cm_app</name>
+	<comment></comment>
+	<projects>
+	</projects>
+	<natures>
+		<nature>com.ti.ccstudio.core.ccsNature</nature>
+	</natures>
+	<variableList>
+		<variable>
+			<name>C2000WARE_ROOT</name>
+			<value>file:/opt/ti/c2000/C2000Ware_5_02_00_00</value>
+		</variable>
+	</variableList>
+</projectDescription>

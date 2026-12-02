@@ -1,0 +1,1 @@
+int adc_value;

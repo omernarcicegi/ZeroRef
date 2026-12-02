@@ -1,0 +1,1 @@
+#define PINMUX_DEFAULT 0

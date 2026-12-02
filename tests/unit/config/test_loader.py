@@ -396,3 +396,66 @@ def test_configuration_name_must_be_a_single_folder_name(workspace: Path, name: 
     message = load_error(workspace, MINIMAL.replace('name = "CPU1_RAM"', f'name = "{name}"'))
 
     assert "  projects[0].configurations[0].name: " in message
+
+
+def test_project_variables_shadow_workspace_variables_in_their_project(workspace: Path) -> None:
+    (workspace / "cpu2").mkdir()
+    sdk = (workspace / "sdk").as_posix()
+    text = (
+        MINIMAL
+        + "include_dirs = ['${DLIB}']\n"
+        + "[projects.variables]\nDLIB = '${SDK}/driverlib'\n"
+        + "[[projects]]\nname = 'cpu2'\nroot = 'cpu2'\n"
+        + CONFIGURATION
+        + "include_dirs = ['${DLIB}']\n"
+        + f"[variables]\nSDK = '{sdk}'\nDLIB = '{sdk}/common'\n"
+    )
+
+    config = load_config(write_config(workspace, text))
+
+    assert [project.configurations[0].include_dirs for project in config.projects] == [
+        (workspace / "sdk/driverlib",),
+        (workspace / "sdk/common",),
+    ]
+
+
+@pytest.mark.parametrize("workspace_table", [True, False])
+def test_project_variable_can_extend_the_value_it_shadows(
+    workspace: Path, monkeypatch: pytest.MonkeyPatch, workspace_table: bool
+) -> None:
+    sdk = (workspace / "sdk").as_posix()
+    monkeypatch.setenv("SDK", sdk)
+    text = (
+        MINIMAL
+        + "include_dirs = ['${SDK}']\n"
+        + "[projects.variables]\nSDK = '${SDK}/f2838x'\n"
+        + (f"[variables]\nSDK = '{sdk}'\n" if workspace_table else "")
+    )
+
+    config = load_config(write_config(workspace, text))
+
+    assert config.projects[0].configurations[0].include_dirs == (workspace / "sdk/f2838x",)
+
+
+def test_project_variable_referring_only_to_itself_is_a_cycle(workspace: Path) -> None:
+    text = MINIMAL + "include_dirs = ['${LOOP}']\n[projects.variables]\nLOOP = '${LOOP}/x'\n"
+
+    assert "cycle LOOP -> LOOP" in load_error(workspace, text)
+
+
+def test_project_variables_can_use_project_builtins(workspace: Path) -> None:
+    text = (
+        MINIMAL
+        + "include_dirs = ['${SHARED}']\n"
+        + "[projects.variables]\nSHARED = '${PROJECT_ROOT}/../shared'\n"
+    )
+
+    config = load_config(write_config(workspace, text))
+
+    assert config.projects[0].configurations[0].include_dirs == (workspace / "shared",)
+
+
+def test_invalid_project_variable_name_is_rejected(workspace: Path) -> None:
+    message = load_error(workspace, MINIMAL + "[projects.variables]\n'1X' = 'y'\n")
+
+    assert "  projects[0].variables: invalid variable name '1X'" in message
