@@ -79,7 +79,16 @@ def test_product_include_path_is_reported(cpu1: ImportedProject) -> None:
 
 
 def test_defines_are_unquoted(cpu1: ImportedProject) -> None:
-    assert configurations(cpu1)["CPU1_RAM"].defines == ("CPU1", "BOARD_NAME=${BOARD}")
+    assert configurations(cpu1)["CPU1_RAM"].defines == ("CPU1", "BOARD_NAME=LAUNCHXL")
+
+
+def test_configuration_macros_apply_to_their_own_configuration(cpu1: ImportedProject) -> None:
+    assert {name: item.defines[-1] for name, item in configurations(cpu1).items()} == {
+        "CPU1_RAM": "BOARD_NAME=LAUNCHXL",
+        "CPU1_FLASH": "BOARD_NAME=CONTROLCARD",
+    }
+    assert "BOARD" not in cpu1.variables
+    assert not has_warning(cpu1, "BOARD")
 
 
 def test_architecture_options_become_compiler_options(cpu1: ImportedProject) -> None:
@@ -145,12 +154,28 @@ def test_excluded_resources_follow_links_and_folders(cpu1: ImportedProject) -> N
     }
 
 
+def test_macro_using_a_configuration_macro_belongs_to_each_configuration(ccs: Path) -> None:
+    cproject = ccs / "workspace/cpu1_app/.cproject"
+    macro = '<stringMacro name="CLB_DEBUG" type="VALUE_TEXT" value="1"/>'
+    label = '<stringMacro name="LABEL" type="VALUE_TEXT" value="board_${BOARD}"/>'
+    edit(cproject, macro, macro + label)
+    edit(cproject, "BOARD_NAME=${BOARD}", "BOARD_NAME=${LABEL}")
+
+    project = import_one(ccs / "workspace/cpu1_app")
+
+    assert {name: item.defines[-1] for name, item in configurations(project).items()} == {
+        "CPU1_RAM": "BOARD_NAME=board_LAUNCHXL",
+        "CPU1_FLASH": "BOARD_NAME=board_CONTROLCARD",
+    }
+    assert "LABEL" not in project.variables
+
+
 def test_project_and_build_variables_are_imported(cpu1: ImportedProject) -> None:
     assert dict(cpu1.variables) == {
         "C2000WARE_ROOT": SDK,
         "DLIB_ROOT": "${C2000WARE_ROOT}/driverlib/f2838x/driverlib",
         "SYSCONFIG_ROOT": "${CCS_INSTALL_ROOT}/utils/sysconfig",
-        "BOARD": "LAUNCHXL",
+        "CLB_DEBUG": "1",
     }
 
 
@@ -169,6 +194,9 @@ def test_variable_pointing_to_a_missing_folder_is_reported(cpu1: ImportedProject
         ("WORKSPACE_LOC/libs", "${WORKSPACE_LOC}/libs"),
         ("$%7BSDK_ROOT%7D/x", "${SDK_ROOT}/x"),
         ("my-sdk/x", "my-sdk/x"),
+        ("$%7Bworkspace_loc:/${ProjName}/inc%7D", "${PROJECT_LOC}/inc"),
+        ("$%7Benv_var:SDK_HOME%7D/x", "${SDK_HOME}/x"),
+        ("$%7BBuildDirectory%7D/gen", "${PROJECT_BUILD_DIR}/gen"),
     ],
 )
 def test_eclipse_locations_are_decoded(ccs: Path, location: str, expected: str) -> None:
@@ -290,9 +318,22 @@ def test_projectspec_variables_are_relative_to_the_spec(
     }
 
 
-def test_missing_sysconfig_output_is_reported(blinky: dict[str, ImportedProject]) -> None:
-    assert has_warning(blinky["blinky_cpu1"], "SysConfig", "CPU1_RAM, CPU1_FLASH")
+def test_projectspec_sysconfig_output_points_to_the_created_project(
+    blinky: dict[str, ImportedProject],
+) -> None:
+    # CCS generates SysConfig output in the project it creates, not next to the projectspec.
+    assert has_warning(
+        blinky["blinky_cpu1"], "SysConfig", "CPU1_RAM, CPU1_FLASH", "import that project"
+    )
     assert not has_warning(blinky["blinky_cm"], "SysConfig")
+
+
+def test_missing_sysconfig_output_of_a_ccs_project_is_reported(ccs: Path) -> None:
+    shutil.rmtree(ccs / "workspace/cpu1_app/CPU1_FLASH")
+
+    project = import_one(ccs / "workspace/cpu1_app")
+
+    assert has_warning(project, "SysConfig", "CPU1_FLASH", "build the project in CCS")
 
 
 def test_two_files_with_one_name_in_one_folder_are_reported(ccs: Path) -> None:
@@ -422,9 +463,63 @@ def test_variable_with_an_unusable_name_is_skipped(ccs: Path) -> None:
     assert has_warning(project, "my.var")
 
 
-def test_build_variable_with_two_values_is_reported(cpu1: ImportedProject) -> None:
-    assert cpu1.variables["BOARD"] == "LAUNCHXL"
-    assert has_warning(cpu1, "BOARD", "LAUNCHXL", "CONTROLCARD")
+def test_variable_with_an_unresolvable_value_is_skipped(ccs: Path) -> None:
+    project_file = ccs / "workspace/cpu1_app/.project"
+    entry = "<variable><name>EXTRA</name><value>$%7Bresource_loc:/x%7D</value></variable>"
+    edit(project_file, "</variableList>", entry + "</variableList>")
+
+    project = import_one(project_file)
+
+    assert "EXTRA" not in project.variables
+    assert has_warning(project, "EXTRA", "${resource_loc:/x}")
+
+
+def test_project_variable_and_macro_with_two_values_are_reported(ccs: Path) -> None:
+    project_file = ccs / "workspace/cpu1_app/.project"
+    entry = "<variable><name>CLB_DEBUG</name><value>0</value></variable>"
+    edit(project_file, "</variableList>", entry + "</variableList>")
+
+    project = import_one(project_file)
+
+    assert project.variables["CLB_DEBUG"] == "0"
+    assert has_warning(project, "CLB_DEBUG", "0", "1")
+
+
+def test_option_values_from_another_compiler_version_are_read(ccs: Path) -> None:
+    edit(
+        ccs / "workspace/cpu1_app/.cproject",
+        'value="com.ti.ccstudio.buildDefinitions.C2000_22.6.compilerID.FLOAT_SUPPORT.fpu64"',
+        'value="com.ti.ccstudio.buildDefinitions.C2000_18.12.compilerID.FLOAT_SUPPORT.fpu32"',
+    )
+
+    project = import_one(ccs / "workspace/cpu1_app")
+
+    assert "--float_support=fpu32" in configurations(project)["CPU1_RAM"].compiler_options
+
+
+def test_escaped_quotes_in_projectspec_defines_are_kept(tmp_path: Path) -> None:
+    spec = tmp_path / "quotes.projectspec"
+    options = '--define=FW_VERSION=\\"1.2\\" -IC:\\ti\\inc -I\\\\server\\inc'
+    spec.write_text(
+        f'<projectSpec><project name="p" device="x">'
+        f"<configuration name=\"A\" compilerBuildOptions='{options}'/></project></projectSpec>",
+        encoding="utf-8",
+    )
+
+    (configuration,) = import_one(spec).configurations
+
+    assert configuration.defines == ('FW_VERSION="1.2"',)
+    assert configuration.include_dirs[-2:] == ("C:/ti/inc", "//server/inc")
+
+
+def test_relative_projectspec_include_follows_placement(ccs: Path) -> None:
+    spec = ccs / "examples/blinky/CCS/blinky.projectspec"
+    edit(spec, "-I${PROJECT_ROOT}/device --define=DEBUG", "-I../device --define=DEBUG")
+
+    projects = {project.name: project for project in import_ccs_projects(spec)}
+
+    (configuration,) = projects["blinky_cm"].configurations
+    assert configuration.include_dirs[1:] == ("${PROJECT_ROOT}/../../device", "${DLIB_ROOT}/inc")
 
 
 def test_unbalanced_quote_in_options_still_imports(tmp_path: Path) -> None:
@@ -457,4 +552,4 @@ def test_relative_include_path_is_relative_to_the_build_folder(ccs: Path) -> Non
 
     project = import_one(ccs / "workspace/cpu1_app")
 
-    assert configurations(project)["CPU1_RAM"].include_dirs[1] == "${PROJECT_BUILD_DIR}/../inc"
+    assert configurations(project)["CPU1_RAM"].include_dirs[1] == "${PROJECT_ROOT}/inc"

@@ -72,10 +72,21 @@ def _split_variables(
     projects: Sequence[ImportedProject], used: Sequence[set[str]]
 ) -> tuple[dict[str, str], list[dict[str, str]]]:
     values: dict[str, set[str]] = {}
+    # A project that uses a variable without defining it relies on a value from
+    # elsewhere (the environment or the CCS installation), so the variable stays
+    # out of the workspace table.
+    undefined_somewhere: set[str] = set()
     for project, names in zip(projects, used, strict=True):
-        for name in names & project.variables.keys():
-            values.setdefault(name, set()).add(project.variables[name])
-    shared = {name: next(iter(found)) for name, found in values.items() if len(found) == 1}
+        for name in names:
+            if name in project.variables:
+                values.setdefault(name, set()).add(project.variables[name])
+            else:
+                undefined_somewhere.add(name)
+    shared = {
+        name: next(iter(found))
+        for name, found in values.items()
+        if len(found) == 1 and name not in undefined_somewhere
+    }
     own = [
         {
             name: project.variables[name]

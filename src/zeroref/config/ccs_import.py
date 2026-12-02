@@ -86,12 +86,21 @@ _ENVIRONMENT_REFERENCE = re.compile(r"\$\{env_var:(\w+)\}")
 _COMPILER_VARIABLE_PREFIX = "CG_TOOL_"
 # CCS products expand these to several paths or symbols at build time.
 _PRODUCT_LIST_VARIABLE = re.compile(r"(?:COM_TI_\w+|SYSCONFIG_TOOL)_(?:INCLUDE_PATH|SYMBOLS)")
-_SYSCONFIG_INCLUDE = f"${{{PROJECT_BUILD_DIR_VARIABLE}}}/syscfg"
+_BUILD_DIRECTORY_REFERENCE = f"${{{PROJECT_BUILD_DIR_VARIABLE}}}"
+_SYSCONFIG_INCLUDE = f"{_BUILD_DIRECTORY_REFERENCE}/syscfg"
+_ECLIPSE_SYSCONFIG_ADVICE = "build the project in CCS once so the generated files can be read"
+_PROJECTSPEC_SYSCONFIG_ADVICE = (
+    "CCS writes it into the project it creates from the projectspec, so import that project "
+    "to include it"
+)
 _SYSCONFIG_DIRECTORY = "syscfg"
 _PROJECT_ROOT_REFERENCE = f"${{{PROJECT_ROOT_VARIABLE}}}"
 _PROJECT_LOC_REFERENCE = f"${{{PROJECT_LOC_VARIABLE}}}"
 _WILDCARDS = frozenset("*?")
 _TRUE = "true"
+_BOOLEAN_VALUE_TYPE = "boolean"
+# A backslash before a quote escapes it; any other backslash is a Windows path separator.
+_PATH_BACKSLASH = re.compile(r'\\(?!")')
 
 
 @dataclass(frozen=True, slots=True)
@@ -204,23 +213,73 @@ def _import_eclipse_project(directory: Path) -> ImportedProject:
             value = _decode_location(variable.findtext("value", ""))
             _add_variable(variables, variable.findtext("name", ""), value, context)
         links = _links(description)
+    elements = list(
+        cproject.iterfind(f"storageModule[@moduleId='{_SETTINGS_MODULE}']/cconfiguration")
+    )
+    if not elements:
+        raise CcsImportError(f"{cproject_path}: no build configuration found")
+    # Build macros belong to a configuration. One that every configuration sets to
+    # the same value stays a variable; the others are written into each configuration.
+    macros = [_configuration_macros(element) for element in elements]
+    shared_macros = _shared_macros(macros)
+    for name, value in shared_macros.items():
+        _add_variable(variables, name, value, context)
     configurations: list[ImportedConfiguration] = []
     source_folders: list[str] = []
-    for element in cproject.iterfind(
-        f"storageModule[@moduleId='{_SETTINGS_MODULE}']/cconfiguration"
-    ):
+    for element, own_macros in zip(elements, macros, strict=True):
+        configuration_macros = {
+            name: value for name, value in own_macros.items() if name not in shared_macros
+        }
         configuration, folders = _eclipse_configuration(
-            element, cproject_path, context, variables, links
+            element, cproject_path, context, configuration_macros, links
         )
         configurations.append(configuration)
         source_folders.extend(folder for folder in folders if folder not in source_folders)
-    if not configurations:
-        raise CcsImportError(f"{cproject_path}: no build configuration found")
     folder_patterns = [
         _pattern(folder, is_folder=True) if folder else "**" for folder in source_folders
     ]
     link_patterns = [_pattern(link.target, is_folder=link.is_folder) for link in links.values()]
-    return _finish(context, configurations, (folder_patterns or ["**"]) + link_patterns, variables)
+    sources = (folder_patterns or ["**"]) + link_patterns
+    return _finish(context, configurations, sources, variables, _ECLIPSE_SYSCONFIG_ADVICE)
+
+
+def _shared_macros(macros: Sequence[Mapping[str, str]]) -> dict[str, str]:
+    """Macros with one value in every configuration that use no macro whose value differs."""
+    shared = {
+        name: value
+        for name, value in macros[0].items()
+        if all(other.get(name) == value for other in macros[1:])
+    }
+    differing = {name for own in macros for name in own} - shared.keys()
+    while depending := {
+        name
+        for name, value in shared.items()
+        if differing.intersection(_PLAIN_REFERENCE.findall(value))
+    }:
+        differing |= depending
+        shared = {name: value for name, value in shared.items() if name not in depending}
+    return shared
+
+
+def _with_macros(text: str, macros: Mapping[str, str]) -> str:
+    """Substitute a configuration's own macros, which may refer to each other."""
+    for _ in range(len(macros)):  # Bounded, so that a macro cycle ends.
+        expanded = _PLAIN_REFERENCE.sub(
+            lambda match: macros.get(match.group(1), match.group(0)), text
+        )
+        if expanded == text:
+            break
+        text = expanded
+    return text
+
+
+def _configuration_macros(element: Element) -> dict[str, str]:
+    return {
+        macro.get("name", "").strip(): macro.get("value", "")
+        for macro in element.iterfind(
+            f"storageModule[@moduleId='{_SETTINGS_MODULE}']/macros/stringMacro"
+        )
+    }
 
 
 def _links(description: Element) -> dict[str, _Link]:
@@ -243,7 +302,7 @@ def _eclipse_configuration(
     element: Element,
     cproject_path: Path,
     context: _Context,
-    variables: dict[str, str],
+    macros: Mapping[str, str],
     links: Mapping[str, _Link],
 ) -> tuple[ImportedConfiguration, list[str]]:
     settings = element.find(f"storageModule[@moduleId='{_SETTINGS_MODULE}']")
@@ -251,8 +310,6 @@ def _eclipse_configuration(
     if settings is None or build is None:
         raise CcsImportError(f"{cproject_path}: incomplete build configuration")
     name = settings.get("name", "") or build.get("name", "")
-    for macro in settings.iterfind("macros/stringMacro"):
-        _add_variable(variables, macro.get("name", ""), macro.get("value", ""), context)
     toolchain = build.find("folderInfo[@resourcePath='']/toolChain")
     toolchain_name = "" if toolchain is None else toolchain.get("superClass", "")
     core = next((core for key, core in _TOOLCHAIN_CORES.items() if key in toolchain_name), None)
@@ -282,7 +339,7 @@ def _eclipse_configuration(
         elif option_name == _DEFINE_OPTION:
             defines.extend(values)
         elif option_name in _ARCHITECTURE_OPTIONS:
-            options.extend(_architecture_option(option_name, option, super_class))
+            options.extend(_architecture_option(option_name, option))
     _warn_products(context, tags.get(_PRODUCTS_TAG, "").split(";"))
     exclude: list[str] = []
     folders: list[str] = []
@@ -294,21 +351,22 @@ def _eclipse_configuration(
     configuration = ImportedConfiguration(
         name=name,
         core=core,
-        include_dirs=_unique(_translated(includes, context, name)),
-        defines=_unique(_translated(defines, context, name, is_path=False)),
+        include_dirs=_unique(_translated(includes, context, name, macros=macros)),
+        defines=_unique(_translated(defines, context, name, macros=macros, is_path=False)),
         compiler_options=_with_abi(options, tags.get(_OUTPUT_FORMAT_TAG, "")),
         exclude=_unique(exclude),
     )
     return configuration, folders
 
 
-def _architecture_option(name: str, option: Element, super_class: str) -> list[str]:
+def _architecture_option(name: str, option: Element) -> list[str]:
     flag = f"--{name.lower()}"
     value = option.get("value", "")
-    if option.get("valueType") == "boolean":
+    if option.get("valueType") == _BOOLEAN_VALUE_TYPE:
         return [flag] if value == _TRUE else []
-    # Enumerated values are stored as the option id followed by the value.
-    value = value.removeprefix(f"{super_class}.")
+    # Enumerated values are stored as an option id followed by the value. The id may
+    # name another compiler version than the option itself after a project migration.
+    value = value.rpartition(f".{name}.")[2]
     return [f"{flag}={value}"] if value else []
 
 
@@ -440,7 +498,7 @@ def _spec_project(element: Element, spec: Path) -> ImportedProject:
     ]
     if not configurations:
         raise CcsImportError(f"{spec}: project {name} has no build configuration")
-    return _finish(context, configurations, sources, variables)
+    return _finish(context, configurations, sources, variables, _PROJECTSPEC_SYSCONFIG_ADVICE)
 
 
 def _spec_configuration(
@@ -481,7 +539,7 @@ def _spec_configuration(
 def _split_options(text: str) -> tuple[list[str], list[str], list[str]]:
     """Split compiler options into include folders, defines and architecture options."""
     try:
-        tokens = shlex.split(text.replace("\\", "/"))
+        tokens = shlex.split(_PATH_BACKSLASH.sub("/", text))
     except ValueError:  # An unbalanced quote; plain splitting is the best guess.
         tokens = text.split()
     includes: list[str] = []
@@ -539,6 +597,7 @@ def _finish(
     configurations: Sequence[ImportedConfiguration],
     sources: Sequence[str],
     variables: Mapping[str, str],
+    sysconfig_advice: str,
 ) -> ImportedProject:
     project = ImportedProject(
         name=context.name,
@@ -555,8 +614,7 @@ def _finish(
     ]
     if missing_output:
         context.warn(
-            f"SysConfig output not found for {', '.join(missing_output)}; build the project "
-            "in CCS once so the generated files can be read"
+            f"SysConfig output not found for {', '.join(missing_output)}; {sysconfig_advice}"
         )
     for name in sorted(project.used_variables() & variables.keys()):
         value = variables[name]
@@ -572,32 +630,44 @@ def _add_variable(variables: dict[str, str], name: str, value: str, context: _Co
     if not VARIABLE_NAME.fullmatch(name):
         context.warn(f"variable '{name}' has a name ZeroRef cannot use; it was not imported")
         return
+    value = _eclipse_references(value, value, context, configuration="")
+    if not all(VARIABLE_NAME.fullmatch(used) for used in _ANY_REFERENCE.findall(value)):
+        context.warn(
+            f"variable {name} uses an Eclipse variable ZeroRef cannot resolve ({value}); "
+            "it was not imported"
+        )
+        return
     first = variables.setdefault(name, value)
     if first != value:
         context.warn(f"variable {name} has two values ({first} and {value}); the first is used")
 
 
 def _translated(
-    texts: Iterable[str], context: _Context, configuration: str, *, is_path: bool = True
+    texts: Iterable[str],
+    context: _Context,
+    configuration: str,
+    *,
+    macros: Mapping[str, str] | None = None,
+    is_path: bool = True,
 ) -> list[str]:
-    translated = (_translate(text, context, configuration, is_path=is_path) for text in texts)
+    translated = (
+        _translate(text, context, configuration, macros or {}, is_path=is_path) for text in texts
+    )
     return [text for text in translated if text]
 
 
-def _translate(text: str, context: _Context, configuration: str, *, is_path: bool) -> str | None:
+def _translate(
+    text: str, context: _Context, configuration: str, macros: Mapping[str, str], *, is_path: bool
+) -> str | None:
     """Turn a CCS setting into ZeroRef syntax; ``None`` if it cannot be imported."""
     original = text.strip()
     text = original
     if len(text) > 1 and text.startswith('"') and text.endswith('"'):
         text = text[1:-1]
+    text = _with_macros(text, macros)
     if is_path:
         text = text.replace("\\", "/")
-    text = text.replace("${ProjName}", context.name).replace("${ConfigName}", configuration)
-    text = text.replace("${BuildDirectory}", f"${{{PROJECT_BUILD_DIR_VARIABLE}}}")
-    text = _WORKSPACE_LOCATION.sub(
-        lambda match: _workspace_location(match.group(1), original, context), text
-    )
-    text = _ENVIRONMENT_REFERENCE.sub(r"${\1}", text)
+    text = _eclipse_references(text, original, context, configuration)
     for name in _ANY_REFERENCE.findall(text):
         if name.startswith(_COMPILER_VARIABLE_PREFIX):
             return None
@@ -611,9 +681,23 @@ def _translate(text: str, context: _Context, configuration: str, *, is_path: boo
             context.warn(f"{original} uses an Eclipse variable ZeroRef cannot resolve; skipped")
             return None
     if is_path and not text.startswith("${") and not _is_absolute(text):
-        # CCS runs the compiler in the configuration's build folder.
-        text = f"${{{PROJECT_BUILD_DIR_VARIABLE}}}/{text}"
+        # CCS runs the compiler in the configuration's build folder, one level below
+        # the project folder.
+        inside = posixpath.normpath(posixpath.join(configuration, text))
+        text = _from_project_root("" if inside == "." else inside)
     return text
+
+
+def _eclipse_references(text: str, original: str, context: _Context, configuration: str) -> str:
+    """Replace the Eclipse variables that have a ZeroRef equivalent."""
+    text = text.replace("${ProjName}", context.name)
+    if configuration:
+        text = text.replace("${ConfigName}", configuration)
+    text = text.replace("${BuildDirectory}", _BUILD_DIRECTORY_REFERENCE)
+    text = _WORKSPACE_LOCATION.sub(
+        lambda match: _workspace_location(match.group(1), original, context), text
+    )
+    return _ENVIRONMENT_REFERENCE.sub(r"${\1}", text)
 
 
 def _workspace_location(argument: str, original: str, context: _Context) -> str:

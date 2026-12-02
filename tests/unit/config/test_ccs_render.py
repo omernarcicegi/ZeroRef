@@ -135,6 +135,20 @@ def test_variables_all_projects_agree_on_go_to_the_workspace_table(tmp_path: Pat
     ]
 
 
+def test_variable_some_users_do_not_define_stays_with_its_project(tmp_path: Path) -> None:
+    defining = imported(
+        "cpu1", tmp_path / "cpu1", include_dirs=("${SDK}",), variables={"SDK": "/a"}
+    )
+    relying = imported("cm", tmp_path / "cm", include_dirs=("${SDK}",))
+
+    text = render_config_toml((defining, relying), tmp_path)
+
+    data = tomllib.loads(text)
+    assert data["variables"] == {}
+    assert [project.get("variables") for project in data["projects"]] == [{"SDK": "/a"}, None]
+    assert '# SDK = ""' in text
+
+
 def test_undefined_variables_are_left_for_the_user_to_set(tmp_path: Path) -> None:
     project = imported(
         "cpu1", tmp_path / "cpu1", include_dirs=("${SDK_ROOT}/inc", "${PROJECT_ROOT}")
