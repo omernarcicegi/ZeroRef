@@ -52,6 +52,7 @@ def test_unexpected_exception_hides_traceback_and_details(
     assert "Traceback" not in stderr
     assert INTERNAL_DETAIL not in stderr
     assert "--debug" in stderr
+    assert "RuntimeError" in stderr
     assert stderr.rstrip().endswith("[ZR-C999]")
 
 

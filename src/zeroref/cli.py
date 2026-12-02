@@ -32,11 +32,13 @@ def run_guarded(command: Callable[[], int], *, debug: bool) -> int:
         print(f"error: {error.message} [{error.code}]", file=sys.stderr)
     # The CLI boundary is the one place that must catch everything: users get a
     # short message and an error code, never a traceback unless they ask for it.
-    except Exception:
+    except Exception as error:
         if debug:
             traceback.print_exc()
+        # The type tells what failed; the message may hold internal details.
         print(
-            f"error: internal error; rerun with --debug for details [{INTERNAL_ERROR_CODE}]",
+            f"error: internal error ({type(error).__name__}); "
+            f"rerun with --debug for details [{INTERNAL_ERROR_CODE}]",
             file=sys.stderr,
         )
     return ExitCode.ERROR
