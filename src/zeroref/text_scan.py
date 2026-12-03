@@ -90,7 +90,9 @@ def scan_text_mentions(
 ) -> MentionIndex:
     """Mentions in the files of ``source_set`` and in the ``inactive`` ranges, by path."""
     by_name: dict[str, list[Mention]] = {}
-    c_paths = set(inactive)
+    # Inactive ranges also come from headers outside the source set, so their
+    # role is asked of the classifier.
+    c_paths = {path for path in inactive if source_set.role_of(Path(path)) is not FileRole.EXCLUDED}
     for source in source_set.files:
         if source.role is FileRole.EXCLUDED:
             continue

@@ -3,6 +3,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from zeroref.discovery import FileClassifier, SourceFile, SourceSet, file_kind
+from zeroref.globs import compile_glob
 from zeroref.model import FileRole, SourcePos, SourceSpan
 from zeroref.text_scan import Mention, MentionIndex, MentionKind, scan_text_mentions
 
@@ -21,7 +22,11 @@ def source_set(root: Path, files: Mapping[str, bytes], excluded: Sequence[str] =
         role = FileRole.EXCLUDED if name in excluded else FileRole.PROJECT
         entries.append(SourceFile(path=path, project="app", role=role, kind=kind))
     classifier = FileClassifier(
-        root=root, exclude=(), vendor=(), public_api=(), build_directories=()
+        root=root.resolve(),
+        exclude=tuple(compile_glob(name) for name in excluded),
+        vendor=(),
+        public_api=(),
+        build_directories=(),
     )
     return SourceSet(files=tuple(entries), jobs=(), classifier=classifier)
 
@@ -188,6 +193,15 @@ def test_excluded_files_are_not_scanned(tmp_path: Path) -> None:
     index = scan(tmp_path, {"old.asm": b"    .global _legacy\n"}, excluded=["old.asm"])
 
     assert index.mentions("legacy") == ()
+
+
+def test_inactive_ranges_of_excluded_files_are_not_scanned(tmp_path: Path) -> None:
+    raw = b"#if 0\nint g_debug_flag;\n#endif\n"
+    (tmp_path / "old.h").write_bytes(raw)
+
+    index = scan(tmp_path, {}, {"old.h": [range_of(raw, raw[:-1])]}, excluded=["old.h"])
+
+    assert index.mentions("g_debug_flag") == ()
 
 
 def test_mentions_record_normalized_paths(tmp_path: Path) -> None:
