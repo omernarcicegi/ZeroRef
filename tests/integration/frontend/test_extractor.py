@@ -104,6 +104,59 @@ def test_members_of_anonymous_records(tmp_path: Path, source: str, name: str) ->
     assert symbol(facts, name).kind is SymbolKind.MEMBER
 
 
+@pytest.mark.parametrize(
+    ("source", "name", "record_id"),
+    [
+        ("struct Outer { union { int u1; long u2; }; int after; };", "Outer::u2", "c:@S@Outer"),
+        (
+            "struct Outer { struct { struct { int deep; }; }; };",
+            "Outer::deep",
+            "c:@S@Outer",
+        ),
+        ("typedef struct { int a; } T;", "T::a", "c:@SA@T"),
+    ],
+)
+def test_members_of_anonymous_member_records_belong_to_the_outer_record(
+    tmp_path: Path, source: str, name: str, record_id: str
+) -> None:
+    facts = extract_source(tmp_path, source)
+
+    assert symbol(facts, name).record_id == record_id
+
+
+def test_members_of_an_anonymous_record_inside_a_union_are_union_members(
+    tmp_path: Path,
+) -> None:
+    facts = extract_source(tmp_path, "union Reg { struct { int lo; int hi; }; long all; };")
+
+    assert SymbolAttribute.UNION_MEMBER in symbol(facts, "Reg::hi").attributes
+
+
+@pytest.mark.parametrize(
+    ("source", "name", "type_record_id"),
+    [
+        ("struct S { int a; };\nstruct S single;", "single", "c:@S@S"),
+        ("struct S { int a; };\nvolatile struct S many[2][3];", "many", "c:@S@S"),
+        ("typedef struct S { int a; } S_t;\nS_t named;", "named", "c:@S@S"),
+        ("typedef struct S { int a; } S_t;", "S_t", "c:@S@S"),
+        ("union U { int a; };\nunion U shared;", "shared", "c:@U@U"),
+        ("struct In { int a; };\nstruct Out { struct In in; };", "Out::in", "c:@S@In"),
+        ("struct S { int a; };\nint get(struct S s) { return s.a; }", "get::s", "c:@S@S"),
+        ("struct S { int a; };\nvoid run(void) { struct S local; }", "run::local", "c:@S@S"),
+        ("struct S { int a; };\nstruct S *pointer;", "pointer", None),
+        ("typedef struct S *S_p;", "S_p", None),
+        ("int plain;", "plain", None),
+        ("enum E { A };\nenum E state;", "state", None),
+    ],
+)
+def test_objects_and_typedefs_know_their_record_type(
+    tmp_path: Path, source: str, name: str, type_record_id: str | None
+) -> None:
+    facts = extract_source(tmp_path, source)
+
+    assert symbol(facts, name).type_record_id == type_record_id
+
+
 def test_each_declaration_is_recorded_once(tmp_path: Path) -> None:
     facts = extract_source(tmp_path, "typedef struct { struct { int y; } inner; } T;")
 
@@ -167,6 +220,12 @@ def test_symbol_span_starts_at_its_name(tmp_path: Path) -> None:
         ("struct __attribute__((packed)) S { int p; };", "S::p", {SymbolAttribute.PACKED}),
         ("struct S { int plain; };", "S::plain", set()),
         ("volatile int ready;", "ready", {SymbolAttribute.VOLATILE}),
+        ('int placed __attribute__((section("ramdata")));', "placed", {SymbolAttribute.SECTION}),
+        (
+            'struct S { int a; };\nstruct S kept __attribute__((section("ramdata")));',
+            "kept",
+            {SymbolAttribute.SECTION},
+        ),
         ("extern int shared;", "shared", {SymbolAttribute.EXTERN_DECL}),
         ("extern int defined = 1;", "defined", set()),
         ("interrupt void isr(void) {}", "isr", {SymbolAttribute.INTERRUPT}),

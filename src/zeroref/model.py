@@ -75,6 +75,7 @@ class SymbolAttribute(StrEnum):
     MACRO_GENERATED = "macro_generated"
     HEADER_GUARD = "header_guard"
     EXTERN_DECL = "extern_decl"
+    SECTION = "section"  # placed by a section attribute
 
 
 class AccessKind(StrEnum):
@@ -160,8 +161,12 @@ class SymbolDecl:
     span: SourceSpan  # the name
     extent: SourceSpan  # the whole declaration, from its first token
     is_definition: bool
-    record_id: str | None  # the owning record of a MEMBER
+    # The record a MEMBER is accessed through; for the members of an anonymous
+    # member record, the enclosing record.
+    record_id: str | None
     attributes: frozenset[SymbolAttribute]
+    # The struct or union that an object or typedef is, or is an array of.
+    type_record_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
