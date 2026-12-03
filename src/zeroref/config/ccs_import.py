@@ -45,8 +45,8 @@ _COMPILER_OPTION = re.compile(r"\.compilerID\.([A-Z0-9_]+)$")
 _INCLUDE_PATH_OPTION = "INCLUDE_PATH"
 _DEFINE_OPTION = "DEFINE"
 _TOOLCHAIN_CORES = {".C2000_": Core.C28X, ".TMS470_": Core.CM}
-# Device names such as "Cortex M.TMS320F28388D" and "Generic CortexM4 Device".
-_CM_DEVICE = re.compile(r"\bCortex\s?M", re.IGNORECASE)
+# Device names such as "Cortex M.TMS320F28388D", "Cortex-M4" and "Generic CortexM4 Device".
+_CM_DEVICE = re.compile(r"\bCortex[\s-]?M", re.IGNORECASE)
 # Compiler options that change the macros the TI compilers predefine.
 _ARCHITECTURE_OPTIONS = frozenset(
     {
