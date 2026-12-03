@@ -117,3 +117,7 @@ def test_risk_tag_names_its_layout_reason() -> None:
         "layout-sensitive(pointer-cast)"
     )
     assert str(RiskTag(RiskKind.BRACE_ELISION)) == "brace-elision"
+
+
+def test_risk_tag_text_is_plain_text() -> None:
+    assert repr(str(RiskTag(RiskKind.VOLATILE))) == "'volatile'"

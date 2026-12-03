@@ -478,3 +478,23 @@ def test_records_are_identified_by_record_id(ws: Workspace) -> None:
     finding = only(run_analysis(ws, Unit((other,), layout_signals=signals)))
 
     assert finding.risks == ()
+
+
+@pytest.mark.parametrize("name", ["driverlib/driver.c", "Debug/syscfg/board.c"])
+def test_a_write_in_code_that_is_never_edited_is_a_use(tmp_path: Path, name: str) -> None:
+    ws = workspace(tmp_path, {**FILES, name: "void setup(void) { regs.beta = 1; }\n"})
+    write = ref(beta(ws), AccessKind.WRITE, ws.span(name, "beta"))
+
+    assert run_analysis(ws, Unit((beta(ws),), (write,))).findings == ()
+
+
+def test_a_symbol_declared_by_a_macro_is_uncertain(ws: Workspace) -> None:
+    generated = counter(ws, attributes=(SymbolAttribute.MACRO_GENERATED,))
+
+    finding = only(run_analysis(ws, Unit((generated,))))
+
+    assert (finding.confidence, finding.uncertainty, finding.manual_reasons) == (
+        Confidence.UNCERTAIN,
+        (Uncertainty.MACRO_GENERATED,),
+        ("macro-generated",),
+    )

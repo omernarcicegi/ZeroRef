@@ -222,7 +222,7 @@ class RiskTag:
     reason: LayoutReason | None = None
 
     def __str__(self) -> str:
-        return self.kind if self.reason is None else f"{self.kind}({self.reason})"
+        return self.kind.value if self.reason is None else f"{self.kind}({self.reason})"
 
 
 @dataclass(frozen=True, slots=True)

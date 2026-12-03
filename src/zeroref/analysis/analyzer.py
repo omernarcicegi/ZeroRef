@@ -68,7 +68,7 @@ def _finding(index: SymbolIndex, policy: AnalysisPolicy, symbol: SymbolDecl) -> 
     if not _reportable(index, symbol, declarations):
         return None
     references = index.references(symbol.symbol_id)
-    if any(_is_use(item) for item in references) or _named_in_text(index, symbol.name):
+    if any(_is_use(index, item) for item in references) or _named_in_text(index, symbol.name):
         return None
     writes = _unique(item.span for item in references if item.access in WRITES)
     rule = rules.write_only if writes else rules.unused
@@ -78,7 +78,7 @@ def _finding(index: SymbolIndex, policy: AnalysisPolicy, symbol: SymbolDecl) -> 
         markers = index.keep_markers(declaration.span.start.path)
         if is_kept(declaration, rule, markers, policy.keep_names):
             return None
-    uncertainty = _uncertainty(index, symbol)
+    uncertainty = _uncertainty(index, symbol, declarations)
     risks = _risks(index, symbol, declarations)
     manual_reasons = tuple(str(item) for item in (*risks, *uncertainty))
     return Finding(
@@ -101,9 +101,12 @@ def _reportable(index: SymbolIndex, symbol: SymbolDecl, declarations: Iterable[S
     return symbol.kind is SymbolKind.MEMBER or symbol.is_definition
 
 
-def _is_use(reference: Reference) -> bool:
-    # Code inside a macro expansion cannot be edited, so even a write there keeps the symbol.
-    return reference.in_macro_expansion or reference.access not in WRITES
+def _is_use(index: SymbolIndex, reference: Reference) -> bool:
+    # A write that cannot be removed with the symbol keeps it: one inside a
+    # macro expansion, or one in vendor, generated or excluded code.
+    if reference.in_macro_expansion or reference.access not in WRITES:
+        return True
+    return index.role_of(reference.span.start.path) not in _REPORTED_ROLES
 
 
 def _named_in_text(index: SymbolIndex, name: str) -> bool:
@@ -112,13 +115,17 @@ def _named_in_text(index: SymbolIndex, name: str) -> bool:
     return any(item.pragma == _RETAIN_PRAGMA for item in index.mentions(name, _PRAGMAS))
 
 
-def _uncertainty(index: SymbolIndex, symbol: SymbolDecl) -> tuple[Uncertainty, ...]:
+def _uncertainty(
+    index: SymbolIndex, symbol: SymbolDecl, declarations: tuple[SymbolDecl, ...]
+) -> tuple[Uncertainty, ...]:
     found: list[Uncertainty] = []
     inactive = index.mentions(symbol.name, _INACTIVE)
     if symbol.kind is SymbolKind.MEMBER:
         inactive = tuple(item for item in inactive if item.member_access)
     if inactive:
         found.append(Uncertainty.INACTIVE_MENTION)
+    if any(SymbolAttribute.MACRO_GENERATED in item.attributes for item in declarations):
+        found.append(Uncertainty.MACRO_GENERATED)
     if index.degraded:
         found.append(Uncertainty.DEGRADED)
     return tuple(found)
