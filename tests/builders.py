@@ -10,6 +10,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from textwrap import dedent
 
+from zeroref.analysis.analyzer import AnalysisResult, analyze
+from zeroref.analysis.rules import AnalysisPolicy
 from zeroref.config.schema import WorkspaceConfig
 from zeroref.discovery import SourceSet, discover_sources
 from zeroref.index import IndexBuilder, SymbolIndex, UnitProblem
@@ -193,6 +195,13 @@ def build_index(ws: Workspace, *units: Unit, problems: Iterable[UnitProblem] = (
     for problem in problems:
         builder.add_problem(problem)
     return builder.build(scan_text_mentions(ws.sources, builder.inactive_ranges()))
+
+
+def run_analysis(
+    ws: Workspace, *units: Unit, problems: Iterable[UnitProblem] = ()
+) -> AnalysisResult:
+    index = build_index(ws, *units, problems=problems)
+    return analyze(index, AnalysisPolicy.from_config(ws.config))
 
 
 def _text_of(span: SourceSpan) -> str:
