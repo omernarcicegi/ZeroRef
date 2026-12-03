@@ -35,6 +35,15 @@ class KeepMarker:
         return KeepMarker(rules, self.own_line, self.unknown_rules + other.unknown_rules)
 
 
+@dataclass(frozen=True, slots=True)
+class UnknownKeepRule:
+    """A name in a keep marker that is no rule, most likely a typo that keeps nothing."""
+
+    path: str
+    line: int
+    rule: str
+
+
 def find_keep_markers(raw: bytes) -> dict[int, KeepMarker]:
     """The keep markers in the comments of a C file, by the 1-based line where the comment ends."""
     markers: dict[int, KeepMarker] = {}
