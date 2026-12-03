@@ -27,6 +27,10 @@ class UnaryOperator(IntEnum):
     ADDRESS_OF = 5
 
 
+# CXEval_Int of CXEvalResultKind.
+_EVAL_INT = 1
+
+
 @dataclass(frozen=True, slots=True)
 class SkippedRange:
     """A preprocessor range that conditional compilation left out."""
@@ -58,12 +62,36 @@ class CApi:
         self._dispose_ranges = _function(library, "clang_disposeSourceRangeList")
         self._dispose_ranges.argtypes = (ctypes.POINTER(_SourceRangeList),)
         self._dispose_ranges.restype = None
+        self._evaluate = _function(library, "clang_Cursor_Evaluate")
+        self._evaluate.argtypes = (Cursor,)
+        self._evaluate.restype = ctypes.c_void_p
+        self._result_kind = _function(library, "clang_EvalResult_getKind")
+        self._result_kind.argtypes = (ctypes.c_void_p,)
+        self._result_kind.restype = ctypes.c_int
+        self._result_value = _function(library, "clang_EvalResult_getAsLongLong")
+        self._result_value.argtypes = (ctypes.c_void_p,)
+        self._result_value.restype = ctypes.c_longlong
+        self._dispose_result = _function(library, "clang_EvalResult_dispose")
+        self._dispose_result.argtypes = (ctypes.c_void_p,)
+        self._dispose_result.restype = None
 
     def binary_operator(self, cursor: Cursor) -> int:
         return int(self._binary_operator(cursor))
 
     def unary_operator(self, cursor: Cursor) -> int:
         return int(self._unary_operator(cursor))
+
+    def integer_value(self, cursor: Cursor) -> int | None:
+        """Value of a constant integer expression; None if it is not one."""
+        result = self._evaluate(cursor)
+        if not result:
+            return None
+        try:
+            if self._result_kind(result) != _EVAL_INT:
+                return None
+            return int(self._result_value(result))
+        finally:
+            self._dispose_result(result)
 
     def skipped_ranges(self, tu: TranslationUnit) -> list[SkippedRange]:
         ranges = self._skipped_ranges(tu)

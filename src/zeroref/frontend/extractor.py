@@ -14,16 +14,19 @@ from clang.cindex import (
     SourceLocation,
     StorageClass,
     TranslationUnit,
+    TypeKind,
 )
 
 from zeroref.discovery import CompileJob
 from zeroref.frontend.access import Frame, classify, is_array, kind_of
 from zeroref.frontend.clang_capi import capi
+from zeroref.frontend.initializers import member_inits
 from zeroref.frontend.ti_compat import INCLUDE_DIR, ISR_ANNOTATION
 from zeroref.model import (
     AccessKind,
     DiagnosticSeverity,
     ParseDiagnostic,
+    PositionalInit,
     Reference,
     SourcePos,
     SourceSpan,
@@ -78,6 +81,13 @@ class _PendingReference:
 
 
 @dataclass(frozen=True, slots=True)
+class _PendingPositionalInit:
+    member_id: str
+    span: SourceSpan
+    brace_elided: bool
+
+
+@dataclass(frozen=True, slots=True)
 class _Extents:
     """Disjoint byte ranges of one file, sorted by start."""
 
@@ -123,7 +133,9 @@ class _Extractor:
         self._symbols: dict[tuple[str, str, int], SymbolDecl] = {}
         self._visited_records: set[tuple[str, int]] = set()
         self._references: dict[tuple[str, AccessKind, str, int], _PendingReference] = {}
+        self._positional_inits: dict[tuple[str, str, int, int], _PendingPositionalInit] = {}
         self._macro_extents: dict[str, list[tuple[int, int]]] = {}
+        self._merged_extents: dict[str, _Extents] | None = None  # once the walk is done
         visit_record = self._record
         self._visitors: dict[CursorKind, Callable[[_Node, list[_Node]], bool]] = {
             CursorKind.INCLUSION_DIRECTIVE: _skip,
@@ -133,6 +145,7 @@ class _Extractor:
             CursorKind.TYPE_REF: self._type_reference,
             CursorKind.DECL_REF_EXPR: self._expression_reference,
             CursorKind.MEMBER_REF_EXPR: self._expression_reference,
+            CursorKind.INIT_LIST_EXPR: self._initializer_list,
             **dict.fromkeys(_RECORDS, visit_record),
             CursorKind.FIELD_DECL: self._field,
             CursorKind.VAR_DECL: self._variable,
@@ -151,7 +164,7 @@ class _Extractor:
             symbols=tuple(self._symbols.values()),
             references=self._finished_references(),
             layout_signals=(),
-            positional_inits=(),
+            positional_inits=self._finished_positional_inits(),
             inactive_ranges=self._inactive_ranges(),
             diagnostics=self._diagnostics(),
         )
@@ -289,6 +302,25 @@ class _Extractor:
         self._reference(node.cursor, path)
         return True
 
+    def _initializer_list(self, node: _Node, path: list[_Node]) -> bool:
+        if _is_nested_list(path):
+            return True  # mapped together with the outermost list
+        function = _function_id(path)
+        # In C only error recovery gives an expression a dependent type.
+        is_valid = path[-2].cursor.type.kind is not TypeKind.DEPENDENT
+        for init in member_inits(node.cursor, is_valid=is_valid):
+            if not self._in_project(init.member) or init.site.location.file is None:
+                continue
+            member_id = self._symbol_id(init.member)
+            span = self._span(init.site)
+            self._add_reference(member_id, AccessKind.INIT, span, function)
+            if init.positional:
+                key = (member_id, span.start.path, span.start.offset, span.end_offset)
+                self._positional_inits.setdefault(
+                    key, _PendingPositionalInit(member_id, span, init.brace_elided)
+                )
+        return True
+
     def _add_object(
         self,
         cursor: Cursor,
@@ -338,8 +370,9 @@ class _Extractor:
         if access is None:
             names_function = kind_of(referenced) == CursorKind.FUNCTION_DECL
             access = classify(path, names_function=names_function)
-        function = path[1].symbol_id if path[1].kind == CursorKind.FUNCTION_DECL else None
-        self._add_reference(self._symbol_id(referenced), access, self._span(cursor), function)
+        self._add_reference(
+            self._symbol_id(referenced), access, self._span(cursor), _function_id(path)
+        )
 
     def _add_reference(
         self,
@@ -356,19 +389,35 @@ class _Extractor:
         )
 
     def _finished_references(self) -> tuple[Reference, ...]:
-        extents = {path: _Extents.merged(ranges) for path, ranges in self._macro_extents.items()}
-        no_extents = _Extents([], [])
         return tuple(
             Reference(
                 symbol_id=item.symbol_id,
                 access=item.access,
                 span=item.span,
-                in_macro_expansion=not item.is_macro_use
-                and extents.get(item.span.start.path, no_extents).cover(item.span.start.offset),
+                in_macro_expansion=not item.is_macro_use and self._in_macro(item.span),
                 enclosing_function_id=item.enclosing_function_id,
             )
             for item in self._references.values()
         )
+
+    def _finished_positional_inits(self) -> tuple[PositionalInit, ...]:
+        return tuple(
+            PositionalInit(
+                member_id=item.member_id,
+                element_span=item.span,
+                brace_elided=item.brace_elided,
+                from_macro=self._in_macro(item.span),
+            )
+            for item in self._positional_inits.values()
+        )
+
+    def _in_macro(self, span: SourceSpan) -> bool:
+        if self._merged_extents is None:
+            self._merged_extents = {
+                path: _Extents.merged(ranges) for path, ranges in self._macro_extents.items()
+            }
+        extents = self._merged_extents.get(span.start.path)
+        return extents is not None and extents.cover(span.start.offset)
 
     def _inactive_ranges(self) -> tuple[SourceSpan, ...]:
         spans = []
@@ -462,6 +511,19 @@ def _normalized(path: str) -> str:
 
 def _qualified(scope: str | None, name: str) -> str:
     return name if scope is None else f"{scope}{_SCOPE_SEPARATOR}{name}"
+
+
+def _function_id(path: list[_Node]) -> str | None:
+    function = _enclosing_function(path)
+    return function.symbol_id if function.kind == CursorKind.FUNCTION_DECL else None
+
+
+def _is_nested_list(path: list[_Node]) -> bool:
+    """True for a list that is an element, or a designated value, of another list."""
+    parent = path[-2]
+    if parent.kind is CursorKind.INIT_LIST_EXPR:
+        return True
+    return parent.kind is CursorKind.UNEXPOSED_EXPR and path[-3].kind is CursorKind.INIT_LIST_EXPR
 
 
 def _enclosing_function(path: list[_Node]) -> _Node:
