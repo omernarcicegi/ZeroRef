@@ -83,5 +83,7 @@ skip_covered = false
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = ["--strict-markers", "--strict-config"]
+# Corpus tests need the downloaded corpus and take long; run them with "-m corpus".
+addopts = ["--strict-markers", "--strict-config", "-m", "not corpus"]
+markers = ["corpus: smoke tests over the downloaded C2000Ware corpus"]
 xfail_strict = true
