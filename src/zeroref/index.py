@@ -12,6 +12,7 @@ from pathlib import Path
 
 from zeroref.config.schema import WorkspaceConfig
 from zeroref.discovery import SourceSet
+from zeroref.files import read_source
 from zeroref.globs import Glob, compile_glob
 from zeroref.model import (
     AccessKind,
@@ -119,7 +120,7 @@ class SymbolIndex:
     def keep_markers(self, path: str) -> Mapping[int, KeepMarker]:
         markers = self._keep_markers.get(path)
         if markers is None:
-            markers = self._keep_markers[path] = find_keep_markers(Path(path).read_bytes())
+            markers = self._keep_markers[path] = find_keep_markers(read_source(path))
         return markers
 
     @property

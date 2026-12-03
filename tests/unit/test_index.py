@@ -15,6 +15,7 @@ from tests.builders import (
     signal,
     workspace,
 )
+from zeroref.errors import SourceReadError
 from zeroref.index import UnitProblem
 from zeroref.model import (
     AccessKind,
@@ -313,6 +314,15 @@ def test_keep_markers_are_read_from_the_file(tmp_path: Path) -> None:
     index = build_index(ws)
 
     assert index.keep_markers(ws.path("main.c")) == {1: KeepMarker(None, own_line=False)}
+
+
+def test_a_file_that_cannot_be_read_is_named_in_the_error(tmp_path: Path) -> None:
+    ws = workspace(tmp_path, {"main.c": "int spare;\n"})
+    index = build_index(ws)
+    (tmp_path / "main.c").unlink()
+
+    with pytest.raises(SourceReadError, match=r"main\.c"):
+        index.keep_markers(ws.path("main.c"))
 
 
 def test_a_file_is_read_once_so_the_analysis_sees_one_version_of_it(tmp_path: Path) -> None:

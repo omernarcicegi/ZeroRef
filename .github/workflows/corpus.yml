@@ -1,0 +1,26 @@
+name: Corpus
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 2 * * *"
+
+permissions:
+  contents: read
+
+jobs:
+  corpus:
+    name: corpus smoke test
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.1
+        with:
+          python-version: "3.11"
+      - name: Install dependencies
+        run: uv sync --locked
+      - name: Fetch corpus
+        run: uv run python tests/corpus/fetch_corpus.py
+      - name: Corpus smoke test
+        run: uv run pytest -m corpus tests/corpus -p no:cacheprovider

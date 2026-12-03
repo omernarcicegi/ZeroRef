@@ -37,3 +37,11 @@ class ParseSetupError(ZeroRefError):
 
 class BaselineError(ZeroRefError):
     code = "ZR-C004"
+
+
+class SourceReadError(ZeroRefError):
+    code = "ZR-C005"
+
+
+class ReportError(ZeroRefError):
+    code = "ZR-C006"

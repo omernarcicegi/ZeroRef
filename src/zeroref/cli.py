@@ -1,20 +1,54 @@
 """Command-line interface."""
 
 import argparse
+import dataclasses
+import io
 import sys
 import traceback
 from collections.abc import Callable, Sequence
+from enum import StrEnum
 from pathlib import Path
 from typing import NoReturn
 
 from zeroref import __version__
+from zeroref.baseline import load_baseline, split_new, write_baseline
 from zeroref.config.ccs_import import import_ccs_projects
 from zeroref.config.ccs_render import render_config_toml
 from zeroref.config.loader import CONFIG_FILE_NAME, load_config
-from zeroref.errors import INTERNAL_ERROR_CODE, ConfigError, ExitCode, ZeroRefError
+from zeroref.config.schema import WorkspaceConfig
+from zeroref.errors import (
+    INTERNAL_ERROR_CODE,
+    BaselineError,
+    ConfigError,
+    ExitCode,
+    ReportError,
+    ZeroRefError,
+)
+from zeroref.i18n import MessageKey, translate
+from zeroref.model import Finding, Language
+from zeroref.pipeline import AnalysisRun, run_analysis, worker_count
+from zeroref.report import Report, degraded_line
+from zeroref.report.html import SourceReader, render_html
+from zeroref.report.text import render_text
 
 PROGRAM_NAME = "zeroref"
 INIT_COMMAND = "init"
+ANALYZE_COMMAND = "analyze"
+BASELINE_COMMAND = "baseline"
+DEFAULT_HTML_REPORT = "zeroref-report.html"
+DEFAULT_BASELINE = "zeroref-baseline.json"
+_UTF8 = "utf-8"
+
+
+class ReportFormat(StrEnum):
+    TEXT = "text"
+    HTML = "html"
+
+
+class FailOn(StrEnum):
+    ANY = "any"  # any finding, known to the baseline or not
+    NEW = "new"  # findings that the baseline does not know
+    NONE = "none"
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -23,9 +57,7 @@ def build_parser() -> argparse.ArgumentParser:
         description="Find and remove unused and write-only symbols in TI C2000 C code.",
     )
     parser.add_argument("--version", action="version", version=f"{PROGRAM_NAME} {__version__}")
-    parser.add_argument(
-        "--debug", action="store_true", help="show a traceback when an internal error occurs"
-    )
+    parser.add_argument("--debug", action="store_true", help=_DEBUG_HELP)
     commands = parser.add_subparsers(dest="command", metavar="COMMAND")
     init = commands.add_parser(
         INIT_COMMAND,
@@ -49,7 +81,99 @@ def build_parser() -> argparse.ArgumentParser:
         "its folder must contain every project",
     )
     init.add_argument("--force", action="store_true", help="overwrite an existing file")
+    _add_analyze_parser(commands)
+    _add_baseline_parser(commands)
     return parser
+
+
+_DEBUG_HELP = "show a traceback when an internal error occurs"
+
+
+def _add_analyze_parser(commands: "argparse._SubParsersAction[argparse.ArgumentParser]") -> None:
+    analyze = commands.add_parser(
+        ANALYZE_COMMAND,
+        help="report unused and write-only symbols",
+        description="Report unused and write-only symbols of the workspace.",
+    )
+    _add_common_options(analyze)
+    analyze.add_argument(
+        "--format",
+        type=ReportFormat,
+        choices=list(ReportFormat),
+        default=ReportFormat.TEXT,
+        help="compiler-style text or a self-contained HTML page (default: text)",
+    )
+    analyze.add_argument(
+        "--output",
+        type=Path,
+        metavar="FILE",
+        help=f"file to write the report to (default: standard output for text, "
+        f"{DEFAULT_HTML_REPORT} for html)",
+    )
+    analyze.add_argument(
+        "--lang",
+        type=Language,
+        choices=list(Language),
+        help="language of the report (default: general.language of the configuration)",
+    )
+    analyze.add_argument(
+        "--fail-on",
+        type=FailOn,
+        choices=list(FailOn),
+        help="findings that make the exit code 1 (default: new with a baseline, else any)",
+    )
+    analyze.add_argument(
+        "--baseline",
+        type=Path,
+        metavar="FILE",
+        help="known findings to leave out of the report (default: baseline of the configuration)",
+    )
+
+
+def _add_baseline_parser(commands: "argparse._SubParsersAction[argparse.ArgumentParser]") -> None:
+    baseline = commands.add_parser(
+        BASELINE_COMMAND,
+        help="record the current findings as known",
+        description="Record the current findings, so that only new ones fail a build.",
+    )
+    _add_common_options(baseline)
+    baseline.add_argument(
+        "--output",
+        type=Path,
+        metavar="FILE",
+        help=f"file to write (default: baseline of the configuration, "
+        f"else {DEFAULT_BASELINE} next to it)",
+    )
+
+
+def _add_common_options(command: argparse.ArgumentParser) -> None:
+    command.add_argument(
+        "--config",
+        type=Path,
+        default=Path(CONFIG_FILE_NAME),
+        metavar="FILE",
+        help=f"workspace configuration (default: {CONFIG_FILE_NAME})",
+    )
+    command.add_argument(
+        "--jobs",
+        type=_non_negative,
+        metavar="N",
+        help="worker processes; 0 means one per processor (default: general.jobs)",
+    )
+    # SUPPRESS keeps a --debug given before the command from being reset here.
+    command.add_argument(
+        "--debug", action="store_true", default=argparse.SUPPRESS, help=_DEBUG_HELP
+    )
+
+
+def _non_negative(text: str) -> int:
+    try:
+        value = int(text)
+    except ValueError as error:
+        raise argparse.ArgumentTypeError(f"not a number: {text}") from error
+    if value < 0:
+        raise argparse.ArgumentTypeError(f"must not be negative: {text}")
+    return value
 
 
 def run_guarded(command: Callable[[], int], *, debug: bool) -> int:
@@ -100,21 +224,102 @@ def init_from_ccs(ccs_paths: Sequence[Path], output: Path | None, *, force: bool
     return ExitCode.OK
 
 
+def analyze_workspace(args: argparse.Namespace) -> int:
+    """Report the findings of the workspace; the exit code follows --fail-on."""
+    config = load_config(args.config)
+    lang: Language = args.lang or config.general.language
+    baseline_path: Path | None = args.baseline or config.baseline
+    fail_on: FailOn = args.fail_on or (FailOn.NEW if baseline_path else FailOn.ANY)
+    if fail_on is FailOn.NEW and baseline_path is None:
+        raise BaselineError(
+            "--fail-on new needs a baseline: pass --baseline or set baseline in "
+            f"{CONFIG_FILE_NAME}; create one with 'zeroref {BASELINE_COMMAND}'"
+        )
+    # The baseline is read first, so that a broken one fails before a long analysis.
+    baseline = load_baseline(baseline_path) if baseline_path else None
+    run = _run(config, args.jobs)
+    findings: list[Finding] = list(run.result.findings)
+    new, known = split_new(findings, baseline, config.root) if baseline else (findings, [])
+    report = Report(
+        result=dataclasses.replace(run.result, findings=tuple(new)),
+        root=config.root,
+        hidden_by_baseline=len(known),
+        unknown_keep_rules=run.unknown_keep_rules,
+    )
+    if args.format is ReportFormat.HTML:
+        sources = SourceReader(config.general.fallback_encoding)
+        _deliver(
+            render_html(report, run.summary, sources, lang),
+            args.output or Path(DEFAULT_HTML_REPORT),
+            lang,
+        )
+    else:
+        _deliver(render_text(report, lang), args.output, lang)
+    failing = {FailOn.ANY: findings, FailOn.NEW: new, FailOn.NONE: []}[fail_on]
+    return ExitCode.FINDINGS if failing else ExitCode.OK
+
+
+def record_baseline(args: argparse.Namespace) -> int:
+    config = load_config(args.config)
+    lang = config.general.language
+    output: Path = args.output or config.baseline or args.config.resolve().parent / DEFAULT_BASELINE
+    run = _run(config, args.jobs)
+    if run.result.degraded:
+        print(degraded_line(Report(run.result, config.root), lang), file=sys.stderr)
+    write_baseline(run.result.findings, output, config.root)
+    message = translate(
+        MessageKey.BASELINE_WRITTEN,
+        lang,
+        path=str(output.resolve()),
+        count=len(run.result.findings),
+    )
+    print(message)
+    return ExitCode.OK
+
+
+def _run(config: WorkspaceConfig, jobs: int | None) -> AnalysisRun:
+    return run_analysis(config, workers=worker_count(config.general.jobs if jobs is None else jobs))
+
+
+def _deliver(report: str, output: Path | None, lang: Language) -> None:
+    """Print the report, or write it to ``output`` and say where it went."""
+    if output is None:
+        sys.stdout.write(report)
+        return
+    try:
+        output.write_text(report, encoding=_UTF8, newline="\n")
+    except OSError as error:
+        raise ReportError(f"cannot write {output}: {error.strerror}") from error
+    print(translate(MessageKey.REPORT_WRITTEN, lang, path=str(output.resolve())))
+
+
 def _counted(count: int, noun: str) -> str:
     return f"{count} {noun}" if count == 1 else f"{count} {noun}s"
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    _use_utf8_output()
     parser = build_parser()
     args = parser.parse_args(argv)
 
     def run_command() -> int:
         if args.command == INIT_COMMAND:
             return init_from_ccs(args.ccs_paths, args.output, force=args.force)
+        if args.command == ANALYZE_COMMAND:
+            return analyze_workspace(args)
+        if args.command == BASELINE_COMMAND:
+            return record_baseline(args)
         parser.print_help()
         return ExitCode.OK
 
     return run_guarded(run_command, debug=args.debug)
+
+
+def _use_utf8_output() -> None:
+    # Windows consoles and pipes default to a code page without Turkish letters.
+    for stream in (sys.stdout, sys.stderr):
+        if isinstance(stream, io.TextIOWrapper):
+            stream.reconfigure(encoding=_UTF8)
 
 
 def entry() -> NoReturn:
