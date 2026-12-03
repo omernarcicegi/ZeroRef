@@ -247,6 +247,16 @@ def test_projectspec_projects_and_cores(blinky: dict[str, ImportedProject], ccs:
     assert [item.core for item in blinky["blinky_cm"].configurations] == [Core.CM]
 
 
+@pytest.mark.parametrize("device", ["Generic CortexM4 Device", "Cortex-M4.TMS320F28388D"])
+def test_cortex_m_device_spellings_build_for_the_cm_core(ccs: Path, device: str) -> None:
+    spec = ccs / "examples/blinky/CCS/blinky.projectspec"
+    edit(spec, 'device="Cortex M.TMS320F28388D"', f'device="{device}"')
+
+    projects = {project.name: project for project in import_ccs_projects(spec)}
+
+    assert [item.core for item in projects["blinky_cm"].configurations] == [Core.CM]
+
+
 def test_projectspec_sources_are_the_listed_files(blinky: dict[str, ImportedProject]) -> None:
     assert blinky["blinky_cpu1"].sources == (
         "../../device/device.h",

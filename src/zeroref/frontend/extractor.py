@@ -1,0 +1,647 @@
+"""Facts about symbols and their uses, read from one parsed translation unit."""
+
+import bisect
+import os
+import re
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from clang.cindex import (
+    Cursor,
+    CursorKind,
+    Diagnostic,
+    SourceLocation,
+    StorageClass,
+    TranslationUnit,
+    TypeKind,
+)
+
+from zeroref.discovery import CompileJob
+from zeroref.frontend.access import Frame, classify, is_array, kind_of
+from zeroref.frontend.clang_capi import capi
+from zeroref.frontend.initializers import member_inits
+from zeroref.frontend.layout import (
+    cast_signals,
+    is_section_attribute,
+    offsetof_parts,
+    placement_pragmas,
+    record_of,
+    sizeof_record,
+)
+from zeroref.frontend.ti_compat import INCLUDE_DIR, ISR_ANNOTATION
+from zeroref.model import (
+    AccessKind,
+    DiagnosticSeverity,
+    LayoutReason,
+    LayoutSignal,
+    ParseDiagnostic,
+    PositionalInit,
+    Reference,
+    SourcePos,
+    SourceSpan,
+    SymbolAttribute,
+    SymbolDecl,
+    SymbolKind,
+    TranslationUnitFacts,
+)
+
+_RECORDS = (CursorKind.STRUCT_DECL, CursorKind.UNION_DECL, CursorKind.ENUM_DECL)
+_DECLARATORS = frozenset({CursorKind.FIELD_DECL, CursorKind.VAR_DECL})
+_SCOPE_SEPARATOR = "::"
+_ANONYMOUS = "(anonymous)"
+# The USR of a named tag ends in its kind and name: "c:@S@Outer", "c:@E@Color".
+# A typedef-named anonymous record ends in "@SA@T" instead.
+_TAG_USR = re.compile(r"@[SUE]@\w+\Z")
+_USR_PREFIX = "c:"
+_USR_SEPARATOR = "@"
+# Joins a location-based USR and the full path of its file.
+_FILE_MARK = "|"
+# Whitespace and comments. A block comment cannot run past its own end, and the
+# possessive "*+" never backtracks, so a header without a guard fails in linear time.
+_BLANK = rb"(?:\s|/\*(?:[^*]|\*(?!/))*+\*/|//[^\n]*+)*+"
+_HEADER_GUARD = re.compile(
+    rb"\A" + _BLANK + rb"#[ \t]*(?:ifndef[ \t]+(\w+)|if[ \t]+![ \t]*defined[ \t]*\(?[ \t]*(\w+))"
+    rb"[^\n]*\n" + _BLANK + rb"#[ \t]*define[ \t]+(\w+)"
+)
+
+
+@dataclass(slots=True)
+class _Node(Frame):
+    symbol_id: str | None = None  # of a record or function
+    scope: str | None = None  # qualified name of a record or function
+    packed: bool = False
+    is_definition: bool = False
+    children: list[Cursor] = field(default_factory=list)
+
+
+@dataclass(frozen=True, slots=True)
+class _File:
+    path: str
+    packaged: bool
+
+
+@dataclass(frozen=True, slots=True)
+class _PendingReference:
+    symbol_id: str
+    access: AccessKind
+    span: SourceSpan
+    enclosing_function_id: str | None
+    is_macro_use: bool
+
+
+@dataclass(frozen=True, slots=True)
+class _PendingPositionalInit:
+    member_id: str
+    span: SourceSpan
+    brace_elided: bool
+
+
+@dataclass(frozen=True, slots=True)
+class _Extents:
+    """Disjoint byte ranges of one file, sorted by start."""
+
+    starts: list[int]
+    ends: list[int]  # exclusive
+
+    @classmethod
+    def merged(cls, ranges: list[tuple[int, int]]) -> "_Extents":
+        starts: list[int] = []
+        ends: list[int] = []
+        for start, extent_end in sorted(ranges):
+            # A macro without arguments may have an empty extent at its name.
+            end = max(extent_end, start + 1)
+            if ends and start <= ends[-1]:
+                ends[-1] = max(ends[-1], end)
+            else:
+                starts.append(start)
+                ends.append(end)
+        return cls(starts, ends)
+
+    def cover(self, offset: int) -> bool:
+        position = bisect.bisect_right(self.starts, offset) - 1
+        return position >= 0 and offset < self.ends[position]
+
+
+def extract_facts(tu: TranslationUnit, job: CompileJob) -> TranslationUnitFacts:
+    """Collect the symbols, references, inactive ranges and errors of ``tu``."""
+    return _Extractor(tu, job).run()
+
+
+class _Extractor:
+    def __init__(self, tu: TranslationUnit, job: CompileJob) -> None:
+        self._tu = tu
+        self._job = job
+        self._packaged_prefix = os.path.join(_normalized(str(INCLUDE_DIR)), "")
+        self._files: dict[str, _File] = {}
+        self._basenames = {
+            os.path.basename(name)
+            for name in (str(job.main_file), *(item.include.name for item in tu.get_includes()))
+        }
+        self._location_based: dict[str, bool] = {}
+        self._header_guards: dict[str, str | None] = {}
+        self._symbols: dict[tuple[str, str, int], SymbolDecl] = {}
+        self._visited_records: set[tuple[str, int]] = set()
+        self._references: dict[tuple[str, AccessKind, str, int], _PendingReference] = {}
+        self._positional_inits: dict[tuple[str, str, int, int], _PendingPositionalInit] = {}
+        self._layout_signals: dict[tuple[str, LayoutReason, str, int], LayoutSignal] = {}
+        # Records of the file-scope variables, by name, for placement pragmas.
+        self._placeable: dict[str, list[Cursor]] = {}
+        self._macro_extents: dict[str, list[tuple[int, int]]] = {}
+        self._merged_extents: dict[str, _Extents] | None = None  # once the walk is done
+        visit_record = self._record
+        self._visitors: dict[CursorKind, Callable[[_Node, list[_Node]], bool]] = {
+            CursorKind.INCLUSION_DIRECTIVE: _skip,
+            CursorKind.MEMBER_REF: _skip,
+            CursorKind.MACRO_INSTANTIATION: self._macro_instantiation,
+            CursorKind.MACRO_DEFINITION: self._macro_definition,
+            CursorKind.TYPE_REF: self._type_reference,
+            CursorKind.DECL_REF_EXPR: self._expression_reference,
+            CursorKind.MEMBER_REF_EXPR: self._expression_reference,
+            CursorKind.INIT_LIST_EXPR: self._initializer_list,
+            CursorKind.CSTYLE_CAST_EXPR: self._cast,
+            CursorKind.CXX_UNARY_EXPR: self._size,
+            CursorKind.UNEXPOSED_EXPR: self._unexposed_expression,
+            **dict.fromkeys(_RECORDS, visit_record),
+            CursorKind.FIELD_DECL: self._field,
+            CursorKind.VAR_DECL: self._variable,
+            CursorKind.PARM_DECL: self._parameter,
+            CursorKind.FUNCTION_DECL: self._function,
+            CursorKind.TYPEDEF_DECL: self._typedef,
+            CursorKind.ENUM_CONSTANT_DECL: self._enum_constant,
+        }
+
+    def run(self) -> TranslationUnitFacts:
+        self._walk()
+        inactive_ranges = self._inactive_ranges()
+        self._add_placement_signals(inactive_ranges)
+        return TranslationUnitFacts(
+            project=self._job.project,
+            configuration=self._job.configuration.name,
+            main_file=_normalized(str(self._job.main_file)),
+            symbols=tuple(self._symbols.values()),
+            references=self._finished_references(),
+            layout_signals=tuple(self._layout_signals.values()),
+            positional_inits=self._finished_positional_inits(),
+            inactive_ranges=inactive_ranges,
+            diagnostics=self._diagnostics(),
+        )
+
+    def _walk(self) -> None:
+        root = _Node(self._tu.cursor, CursorKind.TRANSLATION_UNIT, 0)
+        root.children = list(self._tu.cursor.get_children())
+        path = [root]
+        pending = [(1, index, cursor) for index, cursor in enumerate(root.children)]
+        pending.reverse()
+        while pending:
+            depth, index, cursor = pending.pop()
+            if depth == 1 and not self._in_project(cursor):
+                continue
+            del path[depth:]
+            node = _Node(cursor, kind_of(cursor), index)
+            node.children = list(cursor.get_children())
+            path.append(node)
+            visitor = self._visitors.get(node.kind) if node.kind is not None else None
+            if visitor is None or visitor(node, path):
+                pending.extend(
+                    (depth + 1, child_index, child)
+                    for child_index, child in reversed(list(enumerate(node.children)))
+                )
+
+    # Visitors record what a node declares or references and return True to
+    # visit its children.
+
+    def _record(self, node: _Node, path: list[_Node]) -> bool:
+        cursor = node.cursor
+        node.symbol_id = self._symbol_id(cursor)
+        # libclang visits a record again below its typedef and its declarator.
+        visit = (node.symbol_id, int(cursor.location.offset))
+        if visit in self._visited_records:
+            return False
+        self._visited_records.add(visit)
+        node.scope = self._record_scope(node, path[-2])
+        node.packed = any(kind_of(child) == CursorKind.PACKED_ATTR for child in node.children)
+        if _TAG_USR.search(node.symbol_id) and not cursor.is_anonymous():
+            self._add_symbol(cursor, SymbolKind.TAG, node.scope)
+        return True
+
+    def _record_scope(self, node: _Node, parent: _Node) -> str:
+        cursor = node.cursor
+        if not cursor.is_anonymous():
+            return str(cursor.spelling)
+        declarator = _declarator_of(cursor, parent.children, node.index)
+        if declarator is None:
+            # The members of an anonymous member record belong to the enclosing record.
+            return parent.scope or _ANONYMOUS
+        return _qualified(parent.scope, declarator)
+
+    def _field(self, node: _Node, path: list[_Node]) -> bool:
+        record = path[-2]
+        attributes = set()
+        if node.cursor.is_bitfield():
+            attributes.add(SymbolAttribute.BITFIELD)
+        if record.kind == CursorKind.UNION_DECL:
+            attributes.add(SymbolAttribute.UNION_MEMBER)
+        if record.packed:
+            attributes.add(SymbolAttribute.PACKED)
+        self._add_object(node.cursor, SymbolKind.MEMBER, record.scope, attributes, record.symbol_id)
+        return True
+
+    def _variable(self, node: _Node, path: list[_Node]) -> bool:
+        cursor = node.cursor
+        storage = cursor.storage_class
+        is_static = storage == StorageClass.STATIC
+        attributes: set[SymbolAttribute] = set()
+        scope = None
+        if storage == StorageClass.EXTERN:
+            kind = SymbolKind.GLOBAL
+            if not cursor.is_definition():
+                attributes.add(SymbolAttribute.EXTERN_DECL)
+        elif path[-2].kind == CursorKind.TRANSLATION_UNIT:
+            kind = SymbolKind.STATIC if is_static else SymbolKind.GLOBAL
+        else:
+            kind = SymbolKind.STATIC if is_static else SymbolKind.LOCAL
+            scope = _enclosing_function(path).scope
+        self._add_object(cursor, kind, scope, attributes)
+        record = record_of(cursor.type)
+        if record is not None:
+            if scope is None:
+                self._placeable.setdefault(str(cursor.spelling), []).append(record)
+            for child in node.children:
+                if kind_of(child) == CursorKind.UNEXPOSED_ATTR and is_section_attribute(child):
+                    self._add_signal(record, LayoutReason.SECTION, self._span(child))
+        return True
+
+    def _parameter(self, node: _Node, path: list[_Node]) -> bool:
+        # Parameters of prototypes have no body that could use them.
+        function = path[-2]
+        if function.kind == CursorKind.FUNCTION_DECL and function.is_definition:
+            self._add_object(node.cursor, SymbolKind.PARAMETER, function.scope, set())
+        return True
+
+    def _function(self, node: _Node, path: list[_Node]) -> bool:
+        cursor = node.cursor
+        node.symbol_id = self._symbol_id(cursor)
+        node.scope = str(cursor.spelling)
+        node.is_definition = bool(cursor.is_definition())
+        is_interrupt = any(
+            kind_of(child) == CursorKind.ANNOTATE_ATTR and child.spelling == ISR_ANNOTATION
+            for child in node.children
+        )
+        attributes = {SymbolAttribute.INTERRUPT} if is_interrupt else set()
+        self._add_symbol(cursor, SymbolKind.FUNCTION, None, frozenset(attributes))
+        return True
+
+    def _typedef(self, node: _Node, path: list[_Node]) -> bool:
+        self._add_symbol(node.cursor, SymbolKind.TYPEDEF, None)
+        return True
+
+    def _enum_constant(self, node: _Node, path: list[_Node]) -> bool:
+        self._add_symbol(node.cursor, SymbolKind.ENUM_CONSTANT, None)
+        return True
+
+    def _macro_definition(self, node: _Node, path: list[_Node]) -> bool:
+        cursor = node.cursor
+        is_guard = self._header_guard(self._span(cursor).start.path) == cursor.spelling
+        attributes = {SymbolAttribute.HEADER_GUARD} if is_guard else set()
+        self._add_symbol(cursor, SymbolKind.MACRO, None, frozenset(attributes))
+        return False
+
+    def _macro_instantiation(self, node: _Node, path: list[_Node]) -> bool:
+        cursor = node.cursor
+        span = self._span(cursor)
+        self._macro_extents.setdefault(span.start.path, []).append(
+            (span.start.offset, span.end_offset)
+        )
+        definition = cursor.referenced
+        if definition is not None and self._in_project(definition):
+            symbol_id = self._symbol_id(definition)
+            self._add_reference(symbol_id, AccessKind.MACRO_USE, span, None, is_macro_use=True)
+        return False
+
+    def _type_reference(self, node: _Node, path: list[_Node]) -> bool:
+        self._reference(node.cursor, path, AccessKind.TYPE_USE)
+        return False
+
+    def _expression_reference(self, node: _Node, path: list[_Node]) -> bool:
+        self._reference(node.cursor, path)
+        return True
+
+    def _initializer_list(self, node: _Node, path: list[_Node]) -> bool:
+        if _is_nested_list(path):
+            return True  # mapped together with the outermost list
+        function = _function_id(path)
+        # In C only error recovery gives an expression a dependent type.
+        is_valid = path[-2].cursor.type.kind is not TypeKind.DEPENDENT
+        for init in member_inits(node.cursor, is_valid=is_valid):
+            if not self._in_project(init.member) or init.site.location.file is None:
+                continue
+            member_id = self._symbol_id(init.member)
+            span = self._span(init.site)
+            self._add_reference(member_id, AccessKind.INIT, span, function)
+            if init.positional:
+                key = (member_id, span.start.path, span.start.offset, span.end_offset)
+                self._positional_inits.setdefault(
+                    key, _PendingPositionalInit(member_id, span, init.brace_elided)
+                )
+        return True
+
+    def _cast(self, node: _Node, path: list[_Node]) -> bool:
+        for reason, record in cast_signals(node.cursor):
+            self._add_signal(record, reason, self._span(node.cursor))
+        return True
+
+    def _size(self, node: _Node, path: list[_Node]) -> bool:
+        record = sizeof_record(node.cursor, path)
+        if record is not None:
+            self._add_signal(record, LayoutReason.SIZEOF_TYPE, self._span(node.cursor))
+        return True
+
+    def _unexposed_expression(self, node: _Node, path: list[_Node]) -> bool:
+        offsetof = offsetof_parts(node.cursor)
+        if offsetof is None:
+            return True
+        for member in offsetof.members:
+            self._reference(member, path, AccessKind.ADDRESS)
+        span = self._span(node.cursor)
+        for record in offsetof.records:
+            self._add_signal(record, LayoutReason.OFFSETOF, span)
+        return True
+
+    def _add_signal(self, record: Cursor, reason: LayoutReason, span: SourceSpan) -> None:
+        if not self._in_project(record):
+            return
+        record_id = self._symbol_id(record)
+        key = (record_id, reason, span.start.path, span.start.offset)
+        self._layout_signals.setdefault(key, LayoutSignal(record_id, reason, span))
+
+    def _add_placement_signals(self, inactive_ranges: tuple[SourceSpan, ...]) -> None:
+        """Signal the records of variables that TI pragmas place in memory."""
+        if not self._placeable:
+            return
+        names = {str(self._job.main_file), *(item.include.name for item in self._tu.get_includes())}
+        for name in names:
+            file = self._file(name)
+            if file.packaged:
+                continue
+            source = Path(file.path).read_bytes()
+            inactive = [item for item in inactive_ranges if item.start.path == file.path]
+            for placement in placement_pragmas(source):
+                if any(item.start.offset <= placement.start < item.end_offset for item in inactive):
+                    continue
+                span = _span_at(file.path, source, placement.start, placement.end)
+                for record in self._placeable.get(placement.name, ()):
+                    self._add_signal(record, LayoutReason.SECTION, span)
+
+    def _add_object(
+        self,
+        cursor: Cursor,
+        kind: SymbolKind,
+        scope: str | None,
+        attributes: set[SymbolAttribute],
+        record_id: str | None = None,
+    ) -> None:
+        if _is_volatile(cursor):
+            attributes.add(SymbolAttribute.VOLATILE)
+        self._add_symbol(cursor, kind, scope, frozenset(attributes), record_id)
+
+    def _add_symbol(
+        self,
+        cursor: Cursor,
+        kind: SymbolKind,
+        scope: str | None,
+        attributes: frozenset[SymbolAttribute] = frozenset(),
+        record_id: str | None = None,
+    ) -> None:
+        span = self._span(cursor)
+        symbol_id = self._symbol_id(cursor)
+        name = str(cursor.spelling)
+        # clang does not count macro definitions as definitions.
+        is_definition = kind is SymbolKind.MACRO or bool(cursor.is_definition())
+        self._symbols.setdefault(
+            (symbol_id, span.start.path, span.start.offset),
+            SymbolDecl(
+                symbol_id=symbol_id,
+                name=name,
+                qualified_name=name if kind is SymbolKind.TAG else _qualified(scope, name),
+                kind=kind,
+                span=span,
+                extent=self._extent(cursor, span),
+                is_definition=is_definition,
+                record_id=record_id,
+                attributes=attributes,
+            ),
+        )
+
+    def _reference(
+        self, cursor: Cursor, path: list[_Node], access: AccessKind | None = None
+    ) -> None:
+        """Add a reference; its access is classified from ``path`` unless given."""
+        referenced = cursor.referenced
+        if referenced is None or not self._in_project(referenced):
+            return
+        if access is None:
+            names_function = kind_of(referenced) == CursorKind.FUNCTION_DECL
+            access = classify(path, names_function=names_function)
+        self._add_reference(
+            self._symbol_id(referenced), access, self._span(cursor), _function_id(path)
+        )
+
+    def _add_reference(
+        self,
+        symbol_id: str,
+        access: AccessKind,
+        span: SourceSpan,
+        enclosing_function_id: str | None,
+        *,
+        is_macro_use: bool = False,
+    ) -> None:
+        key = (symbol_id, access, span.start.path, span.start.offset)
+        self._references.setdefault(
+            key, _PendingReference(symbol_id, access, span, enclosing_function_id, is_macro_use)
+        )
+
+    def _finished_references(self) -> tuple[Reference, ...]:
+        return tuple(
+            Reference(
+                symbol_id=item.symbol_id,
+                access=item.access,
+                span=item.span,
+                in_macro_expansion=not item.is_macro_use and self._in_macro(item.span),
+                enclosing_function_id=item.enclosing_function_id,
+            )
+            for item in self._references.values()
+        )
+
+    def _finished_positional_inits(self) -> tuple[PositionalInit, ...]:
+        return tuple(
+            PositionalInit(
+                member_id=item.member_id,
+                element_span=item.span,
+                brace_elided=item.brace_elided,
+                from_macro=self._in_macro(item.span),
+            )
+            for item in self._positional_inits.values()
+        )
+
+    def _in_macro(self, span: SourceSpan) -> bool:
+        if self._merged_extents is None:
+            self._merged_extents = {
+                path: _Extents.merged(ranges) for path, ranges in self._macro_extents.items()
+            }
+        extents = self._merged_extents.get(span.start.path)
+        return extents is not None and extents.cover(span.start.offset)
+
+    def _inactive_ranges(self) -> tuple[SourceSpan, ...]:
+        spans = []
+        for skipped in capi().skipped_ranges(self._tu):
+            file = self._file(skipped.file_name)
+            if not file.packaged:
+                start = SourcePos(file.path, skipped.offset, skipped.line, skipped.column)
+                spans.append(SourceSpan(start, skipped.end_offset))
+        return tuple(spans)
+
+    def _diagnostics(self) -> tuple[ParseDiagnostic, ...]:
+        # KeepGoing parsing reports fatal errors, such as a missing header, as errors.
+        return tuple(
+            ParseDiagnostic(
+                severity=DiagnosticSeverity.FATAL
+                if diagnostic.severity == Diagnostic.Fatal
+                else DiagnosticSeverity.ERROR,
+                message=str(diagnostic.spelling),
+                pos=self._diagnostic_position(diagnostic.location),
+                category=str(diagnostic.category_name),
+            )
+            for diagnostic in self._tu.diagnostics
+            if diagnostic.severity >= Diagnostic.Error
+        )
+
+    def _symbol_id(self, cursor: Cursor) -> str:
+        usr = str(cursor.get_usr())
+        if not self._is_location_based(usr):
+            return usr
+        # Location-based USRs name only the file, so equal file names in different
+        # folders would share them; clang takes the file of the first declaration.
+        file = cursor.canonical.location.file
+        return usr if file is None else f"{usr}{_FILE_MARK}{self._file(file.name).path}"
+
+    def _is_location_based(self, usr: str) -> bool:
+        known = self._location_based.get(usr)
+        if known is None:
+            segments = usr.removeprefix(_USR_PREFIX).split(_USR_SEPARATOR)
+            known = not self._basenames.isdisjoint(segments)
+            self._location_based[usr] = known
+        return known
+
+    def _in_project(self, cursor: Cursor) -> bool:
+        """True unless ``cursor`` is built in or comes from a packaged header."""
+        file = cursor.location.file
+        return file is not None and not self._file(file.name).packaged
+
+    def _span(self, cursor: Cursor) -> SourceSpan:
+        """Span of a cursor inside a project declaration; such cursors always have a file.
+
+        Inside a macro expansion it starts where the macro is used.
+        """
+        location = cursor.location
+        path = self._file(location.file.name).path
+        start = SourcePos(path, location.offset, location.line, location.column)
+        return SourceSpan(start, max(start.offset, cursor.extent.end.offset))
+
+    def _extent(self, cursor: Cursor, span: SourceSpan) -> SourceSpan:
+        """The whole declaration of ``cursor``, whose name is at ``span``.
+
+        Inside a macro expansion it starts where the macro is used, like the name.
+        """
+        start = cursor.extent.start
+        return SourceSpan(
+            SourcePos(span.start.path, start.offset, start.line, start.column), span.end_offset
+        )
+
+    def _diagnostic_position(self, location: SourceLocation) -> SourcePos | None:
+        file = location.file
+        if file is None:  # for example a bad macro name given on the command line
+            return None
+        return SourcePos(
+            self._file(file.name).path, location.offset, location.line, location.column
+        )
+
+    def _file(self, name: str) -> _File:
+        known = self._files.get(name)
+        if known is None:
+            path = _normalized(name)
+            known = _File(path, path.startswith(self._packaged_prefix))
+            self._files[name] = known
+        return known
+
+    def _header_guard(self, path: str) -> str | None:
+        if path not in self._header_guards:
+            match = _HEADER_GUARD.match(Path(path).read_bytes())
+            guard = None
+            if match is not None and (match.group(1) or match.group(2)) == match.group(3):
+                guard = match.group(3).decode("ascii")
+            self._header_guards[path] = guard
+        return self._header_guards[path]
+
+
+def _span_at(path: str, source: bytes, start: int, end: int) -> SourceSpan:
+    line_start = source.rfind(b"\n", 0, start) + 1
+    line = source.count(b"\n", 0, start) + 1
+    return SourceSpan(SourcePos(path, start, line, start - line_start + 1), end)
+
+
+def _skip(node: _Node, path: list[_Node]) -> bool:
+    return False
+
+
+def _normalized(path: str) -> str:
+    return os.path.normcase(os.path.realpath(path))
+
+
+def _qualified(scope: str | None, name: str) -> str:
+    return name if scope is None else f"{scope}{_SCOPE_SEPARATOR}{name}"
+
+
+def _function_id(path: list[_Node]) -> str | None:
+    function = _enclosing_function(path)
+    return function.symbol_id if function.kind == CursorKind.FUNCTION_DECL else None
+
+
+def _is_nested_list(path: list[_Node]) -> bool:
+    """True for a list that is an element, or a designated value, of another list."""
+    parent = path[-2]
+    if parent.kind is CursorKind.INIT_LIST_EXPR:
+        return True
+    return parent.kind is CursorKind.UNEXPOSED_EXPR and path[-3].kind is CursorKind.INIT_LIST_EXPR
+
+
+def _enclosing_function(path: list[_Node]) -> _Node:
+    # C has no nested functions, so a function is always a top-level node.
+    return path[1]
+
+
+def _declarator_of(record: Cursor, siblings: list[Cursor], index: int) -> str | None:
+    """Name of the field or variable declared right after ``record`` with it as its type.
+
+    ``None`` when there is none, as for an anonymous member record.
+    """
+    if index + 1 >= len(siblings):
+        return None
+    sibling = siblings[index + 1]
+    if kind_of(sibling) not in _DECLARATORS:
+        return None
+    value_type = sibling.type.get_canonical()
+    while is_array(value_type):
+        value_type = value_type.element_type.get_canonical()
+    if value_type.get_declaration() != record:
+        return None
+    return str(sibling.spelling)
+
+
+def _is_volatile(cursor: Cursor) -> bool:
+    value_type = cursor.type.get_canonical()
+    while is_array(value_type):
+        if value_type.is_volatile_qualified():
+            return True
+        value_type = value_type.element_type.get_canonical()
+    return bool(value_type.is_volatile_qualified())
