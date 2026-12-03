@@ -250,6 +250,29 @@ def test_extern_declaration_is_not_a_definition_nor_a_reference(tmp_path: Path) 
 
 
 @pytest.mark.parametrize(
+    ("source", "generated"),
+    [
+        ("#define DEF_FLAG(n) static int n;\nDEF_FLAG(flag)", {"flag"}),
+        ("#define FIELD(n) int n;\nstruct S { FIELD(a) int b; };", {"S::a"}),
+        ("#define EXTERN extern\nEXTERN int shared;", set()),
+        ("#define WIDTH 4\nint buffer[WIDTH];", set()),
+    ],
+)
+def test_declarations_written_by_a_macro_are_marked(
+    tmp_path: Path, source: str, generated: set[str]
+) -> None:
+    facts = extract_source(tmp_path, source)
+
+    marked = {
+        item.qualified_name
+        for item in facts.symbols
+        if SymbolAttribute.MACRO_GENERATED in item.attributes
+    }
+
+    assert marked == generated
+
+
+@pytest.mark.parametrize(
     "source",
     [
         "int counter;",

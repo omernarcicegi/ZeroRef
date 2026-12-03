@@ -1,6 +1,7 @@
 """Facts about symbols and their uses, read from one parsed translation unit."""
 
 import bisect
+import dataclasses
 import os
 import re
 from collections.abc import Callable
@@ -192,7 +193,7 @@ class _Extractor:
             project=self._job.project,
             configuration=self._job.configuration.name,
             main_file=_normalized(str(self._job.main_file)),
-            symbols=tuple(self._symbols.values()),
+            symbols=self._finished_symbols(),
             references=self._finished_references(),
             layout_signals=tuple(self._layout_signals.values()),
             positional_inits=self._finished_positional_inits(),
@@ -508,6 +509,17 @@ class _Extractor:
                 enclosing_function_id=item.enclosing_function_id,
             )
             for item in self._references.values()
+        )
+
+    def _finished_symbols(self) -> tuple[SymbolDecl, ...]:
+        # A declaration that a macro writes can only be changed by changing the macro use.
+        return tuple(
+            dataclasses.replace(
+                item, attributes=item.attributes | {SymbolAttribute.MACRO_GENERATED}
+            )
+            if item.kind is not SymbolKind.MACRO and self._in_macro(item.span)
+            else item
+            for item in self._symbols.values()
         )
 
     def _finished_positional_inits(self) -> tuple[PositionalInit, ...]:
