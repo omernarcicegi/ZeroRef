@@ -21,10 +21,20 @@ from zeroref.discovery import CompileJob
 from zeroref.frontend.access import Frame, classify, is_array, kind_of
 from zeroref.frontend.clang_capi import capi
 from zeroref.frontend.initializers import member_inits
+from zeroref.frontend.layout import (
+    cast_signals,
+    is_section_attribute,
+    offsetof_parts,
+    placement_pragmas,
+    record_of,
+    sizeof_record,
+)
 from zeroref.frontend.ti_compat import INCLUDE_DIR, ISR_ANNOTATION
 from zeroref.model import (
     AccessKind,
     DiagnosticSeverity,
+    LayoutReason,
+    LayoutSignal,
     ParseDiagnostic,
     PositionalInit,
     Reference,
@@ -134,6 +144,9 @@ class _Extractor:
         self._visited_records: set[tuple[str, int]] = set()
         self._references: dict[tuple[str, AccessKind, str, int], _PendingReference] = {}
         self._positional_inits: dict[tuple[str, str, int, int], _PendingPositionalInit] = {}
+        self._layout_signals: dict[tuple[str, LayoutReason, str, int], LayoutSignal] = {}
+        # Records of the file-scope variables, by name, for placement pragmas.
+        self._placeable: dict[str, list[Cursor]] = {}
         self._macro_extents: dict[str, list[tuple[int, int]]] = {}
         self._merged_extents: dict[str, _Extents] | None = None  # once the walk is done
         visit_record = self._record
@@ -146,6 +159,9 @@ class _Extractor:
             CursorKind.DECL_REF_EXPR: self._expression_reference,
             CursorKind.MEMBER_REF_EXPR: self._expression_reference,
             CursorKind.INIT_LIST_EXPR: self._initializer_list,
+            CursorKind.CSTYLE_CAST_EXPR: self._cast,
+            CursorKind.CXX_UNARY_EXPR: self._size,
+            CursorKind.UNEXPOSED_EXPR: self._unexposed_expression,
             **dict.fromkeys(_RECORDS, visit_record),
             CursorKind.FIELD_DECL: self._field,
             CursorKind.VAR_DECL: self._variable,
@@ -157,15 +173,17 @@ class _Extractor:
 
     def run(self) -> TranslationUnitFacts:
         self._walk()
+        inactive_ranges = self._inactive_ranges()
+        self._add_placement_signals(inactive_ranges)
         return TranslationUnitFacts(
             project=self._job.project,
             configuration=self._job.configuration.name,
             main_file=_normalized(str(self._job.main_file)),
             symbols=tuple(self._symbols.values()),
             references=self._finished_references(),
-            layout_signals=(),
+            layout_signals=tuple(self._layout_signals.values()),
             positional_inits=self._finished_positional_inits(),
-            inactive_ranges=self._inactive_ranges(),
+            inactive_ranges=inactive_ranges,
             diagnostics=self._diagnostics(),
         )
 
@@ -245,6 +263,13 @@ class _Extractor:
             kind = SymbolKind.STATIC if is_static else SymbolKind.LOCAL
             scope = _enclosing_function(path).scope
         self._add_object(cursor, kind, scope, attributes)
+        record = record_of(cursor.type)
+        if record is not None:
+            if scope is None:
+                self._placeable.setdefault(str(cursor.spelling), []).append(record)
+            for child in node.children:
+                if kind_of(child) == CursorKind.UNEXPOSED_ATTR and is_section_attribute(child):
+                    self._add_signal(record, LayoutReason.SECTION, self._span(child))
         return True
 
     def _parameter(self, node: _Node, path: list[_Node]) -> bool:
@@ -320,6 +345,53 @@ class _Extractor:
                     key, _PendingPositionalInit(member_id, span, init.brace_elided)
                 )
         return True
+
+    def _cast(self, node: _Node, path: list[_Node]) -> bool:
+        for reason, record in cast_signals(node.cursor):
+            self._add_signal(record, reason, self._span(node.cursor))
+        return True
+
+    def _size(self, node: _Node, path: list[_Node]) -> bool:
+        record = sizeof_record(node.cursor, path)
+        if record is not None:
+            self._add_signal(record, LayoutReason.SIZEOF_TYPE, self._span(node.cursor))
+        return True
+
+    def _unexposed_expression(self, node: _Node, path: list[_Node]) -> bool:
+        offsetof = offsetof_parts(node.cursor)
+        if offsetof is None:
+            return True
+        for member in offsetof.members:
+            self._reference(member, path, AccessKind.ADDRESS)
+        span = self._span(node.cursor)
+        for record in offsetof.records:
+            self._add_signal(record, LayoutReason.OFFSETOF, span)
+        return True
+
+    def _add_signal(self, record: Cursor, reason: LayoutReason, span: SourceSpan) -> None:
+        if not self._in_project(record):
+            return
+        record_id = self._symbol_id(record)
+        key = (record_id, reason, span.start.path, span.start.offset)
+        self._layout_signals.setdefault(key, LayoutSignal(record_id, reason, span))
+
+    def _add_placement_signals(self, inactive_ranges: tuple[SourceSpan, ...]) -> None:
+        """Signal the records of variables that TI pragmas place in memory."""
+        if not self._placeable:
+            return
+        names = {str(self._job.main_file), *(item.include.name for item in self._tu.get_includes())}
+        for name in names:
+            file = self._file(name)
+            if file.packaged:
+                continue
+            source = Path(file.path).read_bytes()
+            inactive = [item for item in inactive_ranges if item.start.path == file.path]
+            for placement in placement_pragmas(source):
+                if any(item.start.offset <= placement.start < item.end_offset for item in inactive):
+                    continue
+                span = _span_at(file.path, source, placement.start, placement.end)
+                for record in self._placeable.get(placement.name, ()):
+                    self._add_signal(record, LayoutReason.SECTION, span)
 
     def _add_object(
         self,
@@ -499,6 +571,12 @@ class _Extractor:
                 guard = match.group(3).decode("ascii")
             self._header_guards[path] = guard
         return self._header_guards[path]
+
+
+def _span_at(path: str, source: bytes, start: int, end: int) -> SourceSpan:
+    line_start = source.rfind(b"\n", 0, start) + 1
+    line = source.count(b"\n", 0, start) + 1
+    return SourceSpan(SourcePos(path, start, line, start - line_start + 1), end)
 
 
 def _skip(node: _Node, path: list[_Node]) -> bool:
