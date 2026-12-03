@@ -498,3 +498,15 @@ def test_a_symbol_declared_by_a_macro_is_uncertain(ws: Workspace) -> None:
         (Uncertainty.MACRO_GENERATED,),
         ("macro-generated",),
     )
+
+
+def test_an_instance_of_a_record_with_volatile_members_is_volatile(ws: Workspace) -> None:
+    alpha = member(ws.span("regs.h", "alpha"), "T", attributes={SymbolAttribute.VOLATILE})
+    alpha_read = ref(alpha, AccessKind.READ, ws.span("main.c", "alpha +"))
+    regs = decl(ws.span("main.c", "regs"), "regs", SymbolKind.GLOBAL, type_record_id=record_id("T"))
+    write = ref(regs, AccessKind.WRITE, ws.span("main.c", "regs.alpha"))
+    beta_read = ref(beta(ws), AccessKind.READ, beta_init(ws))
+
+    finding = only(run_analysis(ws, Unit((alpha, beta(ws), regs), (alpha_read, write, beta_read))))
+
+    assert (finding.symbol.name, finding.risks) == ("regs", (RiskTag(RiskKind.VOLATILE),))

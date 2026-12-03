@@ -141,8 +141,7 @@ def _risks(
         risks.extend(RiskTag(RiskKind.LAYOUT_SENSITIVE, reason) for reason in ordered)
     elif _is_placed(index, symbol, declarations):
         risks.append(_SECTION_RISK)
-    attributes = {attribute for item in declarations for attribute in item.attributes}
-    if SymbolAttribute.VOLATILE in attributes:
+    if _is_volatile(index, symbol, declarations):
         risks.append(RiskTag(RiskKind.VOLATILE))
     inits = index.positional_inits(symbol.symbol_id)
     if any(item.brace_elided for item in inits):
@@ -152,6 +151,18 @@ def _risks(
     if any(index.role_of(item.span.start.path) is FileRole.PUBLIC_API for item in declarations):
         risks.append(RiskTag(RiskKind.PUBLIC_API))
     return tuple(risks)
+
+
+def _is_volatile(
+    index: SymbolIndex, symbol: SymbolDecl, declarations: tuple[SymbolDecl, ...]
+) -> bool:
+    """True if writing the symbol may be a volatile access, which hardware can observe."""
+    if any(SymbolAttribute.VOLATILE in item.attributes for item in declarations):
+        return True
+    # Writing a member of an instance writes the instance, and the record of
+    # the instance may hold volatile members.
+    record_id = symbol.type_record_id
+    return record_id is not None and LayoutReason.VOLATILE in index.layout_reasons(record_id)
 
 
 def _is_placed(
