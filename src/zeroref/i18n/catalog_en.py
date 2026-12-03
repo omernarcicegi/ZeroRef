@@ -1,0 +1,26 @@
+"""English messages, the default."""
+
+from zeroref.i18n.keys import MessageKey
+
+MESSAGES = {
+    MessageKey.UNUSED_MEMBER: "member '{name}' of '{owner}' is never used",
+    MessageKey.WRITE_ONLY_MEMBER: "member '{name}' of '{owner}' is written but never read",
+    MessageKey.UNUSED_GLOBAL: "global variable '{name}' is never used",
+    MessageKey.WRITE_ONLY_GLOBAL: "global variable '{name}' is written but never read",
+    MessageKey.UNUSED_STATIC: "static variable '{name}' is never used",
+    MessageKey.WRITE_ONLY_STATIC: "static variable '{name}' is written but never read",
+    MessageKey.WRITTEN_HERE: "'{name}' is written here",
+    MessageKey.UNKNOWN_KEEP_RULE: "unknown rule '{rule}' in zeroref:keep",
+    MessageKey.UNIT_NOT_PARSED: "translation unit could not be parsed: {reason}",
+    MessageKey.DEGRADED: (
+        "analysis is DEGRADED: translation units not fully parsed: {count}; "
+        "every finding is uncertain"
+    ),
+    MessageKey.SUMMARY: (
+        "findings: {total} (automatic: {auto}, manual: {manual}, uncertain: {uncertain})"
+    ),
+    MessageKey.NO_FINDINGS: "no findings",
+    MessageKey.BASELINE_HIDDEN: "known findings hidden by the baseline: {count}",
+    MessageKey.REPORT_WRITTEN: "report written to {path}",
+    MessageKey.BASELINE_WRITTEN: "baseline written to {path} (findings: {count})",
+}
