@@ -1,5 +1,10 @@
-"""Data types shared between modules."""
+"""Data types shared between modules.
 
+Facts travel from parser worker processes to the analysis, so every type here
+must survive pickling.
+"""
+
+from dataclasses import dataclass
 from enum import StrEnum
 
 
@@ -45,3 +50,182 @@ class FileKind(StrEnum):
     CLA_SOURCE = "cla_source"
     ASM = "asm"
     LINKER_CMD = "linker_cmd"
+
+
+class SymbolKind(StrEnum):
+    MEMBER = "member"
+    GLOBAL = "global"
+    STATIC = "static"
+    LOCAL = "local"
+    PARAMETER = "parameter"
+    FUNCTION = "function"
+    MACRO = "macro"
+    TYPEDEF = "typedef"
+    TAG = "tag"
+    ENUM_CONSTANT = "enum_constant"
+
+
+class SymbolAttribute(StrEnum):
+    VOLATILE = "volatile"
+    BITFIELD = "bitfield"
+    UNION_MEMBER = "union_member"
+    PACKED = "packed"
+    INTERRUPT = "interrupt"
+    STATIC_INLINE = "static_inline"
+    MACRO_GENERATED = "macro_generated"
+    HEADER_GUARD = "header_guard"
+    EXTERN_DECL = "extern_decl"
+
+
+class AccessKind(StrEnum):
+    INIT = "init"
+    WRITE = "write"
+    READ = "read"
+    READ_WRITE = "read_write"
+    ADDRESS = "address"
+    SIZEOF = "sizeof"
+    CALL = "call"
+    TYPE_USE = "type_use"
+    MACRO_USE = "macro_use"
+
+
+class LayoutReason(StrEnum):
+    """Why removing a member could change the memory layout that other code relies on."""
+
+    VOLATILE = "volatile"
+    SECTION = "section"
+    POINTER_CAST = "pointer-cast"
+    ADDRESS_TO_INT = "address-to-int"
+    SIZEOF_TYPE = "sizeof-type"
+    OFFSETOF = "offsetof"
+    UNION = "union"
+    BITFIELD = "bitfield"
+    PACKED = "packed"
+    ASM_MENTION = "asm-mention"
+    CONFIGURED = "configured"
+
+
+class DiagnosticSeverity(StrEnum):
+    ERROR = "error"
+    FATAL = "fatal"
+
+
+class Confidence(StrEnum):
+    CERTAIN = "certain"
+    UNCERTAIN = "uncertain"
+
+
+class Uncertainty(StrEnum):
+    INACTIVE_MENTION = "inactive-mention"
+    DEGRADED = "degraded"
+    MACRO_GENERATED = "macro-generated"
+
+
+class RiskKind(StrEnum):
+    LAYOUT_SENSITIVE = "layout-sensitive"
+    VOLATILE = "volatile"
+    ENUM_VALUE_SHIFT = "enum-value-shift"
+    BRACE_ELISION = "brace-elision"
+    IN_MACRO = "in-macro"
+    PUBLIC_API = "public-api"
+
+
+class Fixability(StrEnum):
+    AUTO = "auto"
+    MANUAL = "manual"
+
+
+@dataclass(frozen=True, slots=True)
+class SourcePos:
+    path: str  # normcase(realpath)
+    offset: int  # bytes from the start of the file
+    line: int
+    column: int
+
+
+@dataclass(frozen=True, slots=True)
+class SourceSpan:
+    start: SourcePos
+    end_offset: int
+
+
+@dataclass(frozen=True, slots=True)
+class SymbolDecl:
+    # The clang USR. Location-based USRs (nested anonymous records) also carry
+    # the declaring file, so equal names in different headers stay apart.
+    symbol_id: str
+    name: str
+    qualified_name: str  # "myType_t::b", "main::tmp", "g_counter"
+    kind: SymbolKind
+    span: SourceSpan
+    is_definition: bool
+    record_id: str | None  # the owning record of a MEMBER
+    attributes: frozenset[SymbolAttribute]
+
+
+@dataclass(frozen=True, slots=True)
+class Reference:
+    symbol_id: str
+    access: AccessKind
+    span: SourceSpan
+    in_macro_expansion: bool
+    enclosing_function_id: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class LayoutSignal:
+    record_id: str
+    reason: LayoutReason
+    span: SourceSpan
+
+
+@dataclass(frozen=True, slots=True)
+class PositionalInit:
+    """An initializer element that sets a member by its position rather than by name."""
+
+    member_id: str
+    element_span: SourceSpan
+    brace_elided: bool
+    from_macro: bool
+
+
+@dataclass(frozen=True, slots=True)
+class ParseDiagnostic:
+    severity: DiagnosticSeverity
+    message: str
+    pos: SourcePos | None
+    category: str
+
+
+@dataclass(frozen=True, slots=True)
+class TranslationUnitFacts:
+    project: str
+    configuration: str
+    main_file: str
+    symbols: tuple[SymbolDecl, ...]
+    references: tuple[Reference, ...]
+    layout_signals: tuple[LayoutSignal, ...]
+    positional_inits: tuple[PositionalInit, ...]
+    inactive_ranges: tuple[SourceSpan, ...]
+    diagnostics: tuple[ParseDiagnostic, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class RiskTag:
+    kind: RiskKind
+    reason: LayoutReason | None = None
+
+    def __str__(self) -> str:
+        return self.kind if self.reason is None else f"{self.kind}({self.reason})"
+
+
+@dataclass(frozen=True, slots=True)
+class Finding:
+    rule: RuleId
+    symbol: SymbolDecl
+    confidence: Confidence
+    uncertainty: tuple[Uncertainty, ...]
+    risks: tuple[RiskTag, ...]
+    fixability: Fixability
+    manual_reasons: tuple[str, ...]
+    related: tuple[SourceSpan, ...]  # the writes of a write-only symbol
