@@ -1,8 +1,9 @@
 """Names mentioned in text that libclang does not parse.
 
-Assembly and linker command files, pragmas, conditional directives and code
-in inactive preprocessor branches can all keep a symbol alive. The scan
-works on bytes and never decodes, so files in any encoding are read alike.
+Assembly and linker command files, inline assembly, pragmas, conditional
+directives and code in inactive preprocessor branches can all keep a symbol
+alive. The scan works on bytes and never decodes, so files in any encoding
+are read alike.
 """
 
 import bisect
@@ -14,7 +15,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
 
-from zeroref.c_text import blank
+from zeroref.c_text import blank, blank_comments
 from zeroref.discovery import SourceSet
 from zeroref.model import FileKind, FileRole, SourcePos, SourceSpan
 
@@ -73,6 +74,15 @@ _MEMBER_ACCESS = re.compile(rb"(?:\.|->)\s*\Z")
 # How far back to look for "." or "->" before a name in inactive code.
 _ACCESS_LOOKBEHIND = 64
 _ASSEMBLER_PREFIX = "_"
+# Mentions written in assembler syntax, where C names may carry the prefix.
+_ASSEMBLER_KINDS = frozenset({MentionKind.ASM, MentionKind.LINKER_CMD})
+# An inline assembly statement and the string literals that make up its code.
+_INLINE_ASM = re.compile(
+    rb"(?<![\w$])(?:__asm__|__asm|asm)\s*(?:(?:volatile|__volatile__)\s*)?\("
+    rb"((?:\s*\"(?:\\.|[^\"\\\n])*\")+)"
+)
+_STRING_LITERAL = re.compile(rb"\"((?:\\.|[^\"\\\n])*)\"")
+_ESCAPE = re.compile(rb"\\.")
 
 
 class _LineIndex:
@@ -101,18 +111,19 @@ def scan_text_mentions(
             c_paths.add(path)
             continue
         for mention in _text_mentions(path, _TEXT_KINDS[source.kind]):
-            _add(by_name, mention.name, mention)
-            # The TI COFF ABI prefixes C names with an underscore.
-            if mention.name.startswith(_ASSEMBLER_PREFIX) and len(mention.name) > 1:
-                _add(by_name, mention.name[1:], mention)
+            _add(by_name, mention)
     for path in sorted(c_paths):
         for mention in _c_mentions(path, inactive.get(path, ())):
-            _add(by_name, mention.name, mention)
+            _add(by_name, mention)
     return MentionIndex({name: tuple(found) for name, found in by_name.items()})
 
 
-def _add(by_name: dict[str, list[Mention]], name: str, mention: Mention) -> None:
-    by_name.setdefault(name, []).append(mention)
+def _add(by_name: dict[str, list[Mention]], mention: Mention) -> None:
+    by_name.setdefault(mention.name, []).append(mention)
+    # The TI COFF ABI prefixes C names with an underscore.
+    name = mention.name
+    if mention.kind in _ASSEMBLER_KINDS and name.startswith(_ASSEMBLER_PREFIX) and len(name) > 1:
+        by_name.setdefault(name[1:], []).append(mention)
 
 
 def _text_mentions(path: str, kind: MentionKind) -> Iterator[Mention]:
@@ -124,8 +135,10 @@ def _text_mentions(path: str, kind: MentionKind) -> Iterator[Mention]:
 
 
 def _c_mentions(path: str, inactive: Sequence[SourceSpan]) -> Iterator[Mention]:
-    code = blank(Path(path).read_bytes())
+    raw = Path(path).read_bytes()
+    code = blank(raw)
     lines = _LineIndex(code)
+    yield from _inline_asm_mentions(path, raw, lines)
     ranges = _merged(inactive)
     conditions: list[tuple[int, int]] = []
     for directive in _DIRECTIVE.finditer(code):
@@ -146,6 +159,18 @@ def _c_mentions(path: str, inactive: Sequence[SourceSpan]) -> Iterator[Mention]:
                 lines.position(path, match.start()),
                 member_access=_MEMBER_ACCESS.search(before) is not None,
             )
+
+
+def _inline_asm_mentions(path: str, raw: bytes, lines: _LineIndex) -> Iterator[Mention]:
+    """Names in the code of inline assembly statements, which C code never sees used."""
+    code = blank_comments(raw)
+    for statement in _INLINE_ASM.finditer(code):
+        for literal in _STRING_LITERAL.finditer(code, statement.start(1), statement.end(1)):
+            # Escapes such as "\n" would otherwise glue a letter to the next name.
+            text = blank(code[literal.start(1) : literal.end(1)], _ESCAPE)
+            for match in _TEXT_NAME.finditer(text):
+                position = lines.position(path, literal.start(1) + match.start())
+                yield Mention(_name(match.group()), MentionKind.ASM, position)
 
 
 def _condition_mentions(
