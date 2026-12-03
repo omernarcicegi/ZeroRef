@@ -29,6 +29,7 @@ DECLARATIONS = """
     int y;
     int i;
     int buf[4];
+    T items[2];
     int *ptr;
     void (*handler)(void);
     void (*callback)(void);
@@ -193,6 +194,17 @@ def test_own_initializer_is_not_a_reference(tmp_path: Path) -> None:
         ("callback();", {"callback": [AccessKind.READ]}),
         ("y = y = 1;", {"y": [AccessKind.WRITE, AccessKind.WRITE]}),
         ("y = RED;", {"RED": [AccessKind.READ]}),
+        # The operand of sizeof is never evaluated.
+        ("y = sizeof(*ptr);", {"ptr": [AccessKind.SIZEOF]}),
+        ("y = sizeof(buf[i]);", {"buf": [AccessKind.SIZEOF], "i": [AccessKind.SIZEOF]}),
+        ("y = sizeof(x.b + i);", {"T::b": [AccessKind.SIZEOF], "i": [AccessKind.SIZEOF]}),
+        ("y = sizeof(tick());", {"tick": [AccessKind.SIZEOF]}),
+        # An array used as a pointer gives its address away.
+        ("ptr = buf;", {"buf": [AccessKind.ADDRESS]}),
+        ("ptr = buf + 1;", {"buf": [AccessKind.ADDRESS]}),
+        ("*buf = 1;", {"buf": [AccessKind.WRITE]}),
+        ("items->b = 1;", {"items": [AccessKind.WRITE], "T::b": [AccessKind.WRITE]}),
+        ("items[1].b++;", {"items": [AccessKind.READ_WRITE]}),
     ],
 )
 def test_reference_access(
@@ -220,7 +232,7 @@ def test_macro_and_type_uses_are_references(tmp_path: Path) -> None:
     facts = extract_source(tmp_path, f"{DECLARATIONS}\nvoid run(void) {{ T copy; SET_B(x, 4); }}\n")
 
     assert accesses(facts, "SET_B") == [AccessKind.MACRO_USE]
-    assert accesses(facts, "T") == [AccessKind.TYPE_USE] * 3
+    assert accesses(facts, "T") == [AccessKind.TYPE_USE] * 4
     assert [item.in_macro_expansion for item in references(facts, "SET_B")] == [False]
 
 

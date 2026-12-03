@@ -49,6 +49,9 @@ def is_array(value_type: Type) -> bool:
 
 def classify(path: Sequence[Frame], *, names_function: bool) -> AccessKind:
     """Access of the reference at ``path[-1]`` to the symbol it names."""
+    # Nothing inside the operand of sizeof is evaluated, however deep.
+    if any(frame.kind == CursorKind.CXX_UNARY_EXPR for frame in path[:-1]):
+        return AccessKind.SIZEOF
     access = _access(path)
     if names_function:
         return access if access is AccessKind.CALL else AccessKind.ADDRESS
@@ -59,6 +62,7 @@ def classify(path: Sequence[Frame], *, names_function: bool) -> AccessKind:
 def _access(path: Sequence[Frame]) -> AccessKind:
     subject = path[-1]
     # An array is the object its elements belong to; a pointer only leads to one.
+    # The array stays the subject when clang converts it to a pointer.
     subject_is_array = is_array(subject.cursor.type)
     for position in range(len(path) - 2, -1, -1):
         parent = path[position]
@@ -66,16 +70,28 @@ def _access(path: Sequence[Frame]) -> AccessKind:
             subject = parent
             continue
         is_first = subject.index == 0
+        if is_first and _selects_element(parent, subject, subject_is_array=subject_is_array):
+            subject, subject_is_array = parent, is_array(parent.cursor.type)
+            continue
         if parent.kind == CursorKind.MEMBER_REF_EXPR and is_first:
-            if subject.cursor.type.get_canonical().kind == TypeKind.POINTER:
-                return AccessKind.READ
-            subject, subject_is_array = parent, is_array(parent.cursor.type)
-            continue
-        if parent.kind == CursorKind.ARRAY_SUBSCRIPT_EXPR and is_first and subject_is_array:
-            subject, subject_is_array = parent, is_array(parent.cursor.type)
-            continue
-        return _operator_access(parent, is_first=is_first)
-    return AccessKind.READ
+            return AccessKind.READ  # through a pointer
+        access = _operator_access(parent, is_first=is_first)
+        # Anything else that uses an array as a pointer gives its address away.
+        return AccessKind.ADDRESS if subject_is_array and access is AccessKind.READ else access
+    return AccessKind.ADDRESS if subject_is_array else AccessKind.READ
+
+
+def _selects_element(parent: Frame, subject: Frame, *, subject_is_array: bool) -> bool:
+    """True if ``parent`` picks a part of the object ``subject`` is, passing its access on."""
+    if parent.kind == CursorKind.MEMBER_REF_EXPR:
+        is_pointer = subject.cursor.type.get_canonical().kind == TypeKind.POINTER
+        return subject_is_array or not is_pointer
+    if not subject_is_array:
+        return False
+    if parent.kind == CursorKind.ARRAY_SUBSCRIPT_EXPR:
+        return True
+    is_unary = parent.kind == CursorKind.UNARY_OPERATOR
+    return is_unary and capi().unary_operator(parent.cursor) == UnaryOperator.DEREFERENCE
 
 
 def _operator_access(parent: Frame, *, is_first: bool) -> AccessKind:
@@ -89,4 +105,4 @@ def _operator_access(parent: Frame, *, is_first: bool) -> AccessKind:
         return _UNARY_ACCESS.get(capi().unary_operator(parent.cursor), AccessKind.READ)
     if kind == CursorKind.CALL_EXPR and is_first:
         return AccessKind.CALL
-    return AccessKind.SIZEOF if kind == CursorKind.CXX_UNARY_EXPR else AccessKind.READ
+    return AccessKind.READ

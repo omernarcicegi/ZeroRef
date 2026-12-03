@@ -25,6 +25,7 @@ class UnaryOperator(IntEnum):
     PRE_INCREMENT = 3
     PRE_DECREMENT = 4
     ADDRESS_OF = 5
+    DEREFERENCE = 6
 
 
 # CXEval_Int of CXEvalResultKind.
