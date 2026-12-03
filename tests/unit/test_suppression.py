@@ -7,14 +7,16 @@ from zeroref.suppression import KeepMarker, find_keep_markers, is_kept
 DEFAULT_GLOBS = (compile_glob("rsvd*"), compile_glob("reserved*"))
 
 
-def member(name: str, line: int) -> SymbolDecl:
+def member(name: str, line: int, first_line: int | None = None) -> SymbolDecl:
     span = SourceSpan(SourcePos("/work/regs.h", 0, line, 9), 0)
+    extent = SourceSpan(SourcePos("/work/regs.h", 0, first_line or line, 1), 0)
     return SymbolDecl(
         symbol_id=f"c:@S@Regs@FI@{name}",
         name=name,
         qualified_name=f"Regs::{name}",
         kind=SymbolKind.MEMBER,
         span=span,
+        extent=extent,
         is_definition=True,
         record_id="c:@S@Regs",
         attributes=frozenset(),
@@ -99,6 +101,33 @@ def test_marker_before_code_on_its_line_keeps_that_line() -> None:
 
     assert is_kept(member("spare", 1), RuleId.UNUSED_GLOBAL, markers, ())
     assert not is_kept(member("next", 2), RuleId.UNUSED_GLOBAL, markers, ())
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        b"/* zeroref:keep */\nstatic void\nhelper(void) { }\n",
+        b"static void // zeroref:keep\nhelper(void) { }\n",
+        b"static void\nhelper(void) { } // zeroref:keep\n",
+    ],
+)
+def test_marker_keeps_a_declaration_written_over_several_lines(raw: bytes) -> None:
+    lines = raw.decode().splitlines()
+    first_line = next(number for number, text in enumerate(lines, 1) if "static" in text)
+    name_line = next(number for number, text in enumerate(lines, 1) if "helper" in text)
+    helper = member("helper", name_line, first_line)
+
+    assert is_kept(helper, RuleId.UNUSED_FUNCTION, find_keep_markers(raw), ())
+
+
+def test_several_markers_in_one_comment_add_up() -> None:
+    markers = find_keep_markers(b"int g; // zeroref:keep zeroref:keep(unused-global)\n")
+
+    assert markers == {1: KeepMarker(None, own_line=False)}
+
+
+def test_empty_rule_list_keeps_from_every_rule() -> None:
+    assert find_keep_markers(b"int g; // zeroref:keep()\n") == {1: KeepMarker(None, own_line=False)}
 
 
 def test_marker_without_rules_keeps_from_every_rule() -> None:

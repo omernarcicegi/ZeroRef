@@ -112,6 +112,24 @@ def test_each_declaration_is_recorded_once(tmp_path: Path) -> None:
     assert sorted(names) == ["T", "T::inner", "T::inner::y"]
 
 
+def test_symbol_extent_starts_at_the_first_token_of_its_declaration(tmp_path: Path) -> None:
+    facts = extract_source(tmp_path, "static volatile int\ncounter = 0;\n")
+
+    found = symbol(facts, "counter")
+
+    assert (found.extent.start.line, found.extent.start.column) == (1, 1)
+    assert (found.span.start.line, found.extent.end_offset) == (2, 31)
+
+
+def test_symbol_from_a_macro_has_an_extent_around_its_name(tmp_path: Path) -> None:
+    facts = extract_source(tmp_path, "#define DECLARE(name) int name;\n\nDECLARE(made)\n")
+
+    found = symbol(facts, "made")
+
+    assert found.extent.start.path == found.span.start.path
+    assert found.extent.start.offset <= found.span.start.offset <= found.extent.end_offset
+
+
 def test_symbol_span_starts_at_its_name(tmp_path: Path) -> None:
     facts = extract_source(tmp_path, "int first;\nint second = 2;\n")
 

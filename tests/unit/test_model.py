@@ -34,6 +34,9 @@ MEMBER = SymbolDecl(
     qualified_name="myType_t::b",
     kind=SymbolKind.MEMBER,
     span=SPAN,
+    extent=SourceSpan(
+        start=SourcePos(path="/work/src/main.c", offset=36, line=3, column=3), end_offset=60
+    ),
     is_definition=True,
     record_id="c:@SA@myType_t",
     attributes=frozenset({SymbolAttribute.VOLATILE, SymbolAttribute.BITFIELD}),

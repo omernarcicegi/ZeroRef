@@ -29,6 +29,11 @@ class KeepMarker:
     def covers(self, rule: RuleId) -> bool:
         return self.rules is None or rule in self.rules
 
+    def merged(self, other: "KeepMarker") -> "KeepMarker":
+        """The marker that keeps whatever either of the two keeps."""
+        rules = None if self.rules is None or other.rules is None else self.rules | other.rules
+        return KeepMarker(rules, self.own_line, self.unknown_rules + other.unknown_rules)
+
 
 def find_keep_markers(raw: bytes) -> dict[int, KeepMarker]:
     """The keep markers in the comments of a C file, by the 1-based line where the comment ends."""
@@ -43,8 +48,10 @@ def find_keep_markers(raw: bytes) -> dict[int, KeepMarker]:
         own_line = not raw[line_start : token.start()].strip() and not after.strip()
         # A block comment above a declaration keeps it, wherever in the block the marker is.
         end_line = raw.count(_NEWLINE, 0, token.end()) + 1
-        for marker in _MARKER.finditer(raw, token.start(), token.end()):
-            markers[end_line] = _marker(marker.group(1), own_line=own_line)
+        for match in _MARKER.finditer(raw, token.start(), token.end()):
+            marker = _marker(match.group(1), own_line=own_line)
+            existing = markers.get(end_line)
+            markers[end_line] = marker if existing is None else existing.merged(marker)
     return markers
 
 
@@ -55,11 +62,14 @@ def is_kept(
     keep_globs: Sequence[Glob],
 ) -> bool:
     """True if a marker in the file of ``decl`` or a name glob keeps it from ``rule``."""
-    line = decl.span.start.line
-    same_line, line_above = markers.get(line), markers.get(line - 1)
-    if same_line is not None and same_line.covers(rule):
-        return True
-    if line_above is not None and line_above.own_line and line_above.covers(rule):
+    # A declaration can run over several lines, such as a return type above the name.
+    first_line = min(decl.extent.start.line, decl.span.start.line)
+    for line in range(first_line, decl.span.start.line + 1):
+        marker = markers.get(line)
+        if marker is not None and marker.covers(rule):
+            return True
+    above = markers.get(first_line - 1)
+    if above is not None and above.own_line and above.covers(rule):
         return True
     return any(glob.matches(decl.name) for glob in keep_globs)
 
@@ -67,7 +77,9 @@ def is_kept(
 def _marker(arguments: bytes | None, *, own_line: bool) -> KeepMarker:
     if arguments is None:
         return KeepMarker(None, own_line)
-    names = [item.strip() for item in arguments.decode("ascii", "replace").split(_RULE_SEPARATOR)]
+    text = arguments.decode("ascii", "replace")
+    names = [item.strip() for item in text.split(_RULE_SEPARATOR) if item.strip()]
+    if not names:  # "zeroref:keep()" reads as a plain marker
+        return KeepMarker(None, own_line)
     rules = frozenset(_RULES[name] for name in names if name in _RULES)
-    unknown = tuple(name for name in names if name and name not in _RULES)
-    return KeepMarker(rules, own_line, unknown)
+    return KeepMarker(rules, own_line, tuple(name for name in names if name not in _RULES))

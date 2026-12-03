@@ -157,7 +157,8 @@ class SymbolDecl:
     name: str
     qualified_name: str  # "myType_t::b", "main::tmp", "g_counter"
     kind: SymbolKind
-    span: SourceSpan
+    span: SourceSpan  # the name
+    extent: SourceSpan  # the whole declaration, from its first token
     is_definition: bool
     record_id: str | None  # the owning record of a MEMBER
     attributes: frozenset[SymbolAttribute]

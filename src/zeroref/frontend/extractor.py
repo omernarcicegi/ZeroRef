@@ -426,6 +426,7 @@ class _Extractor:
                 qualified_name=name if kind is SymbolKind.TAG else _qualified(scope, name),
                 kind=kind,
                 span=span,
+                extent=self._extent(cursor, span),
                 is_definition=is_definition,
                 record_id=record_id,
                 attributes=attributes,
@@ -546,6 +547,16 @@ class _Extractor:
         path = self._file(location.file.name).path
         start = SourcePos(path, location.offset, location.line, location.column)
         return SourceSpan(start, max(start.offset, cursor.extent.end.offset))
+
+    def _extent(self, cursor: Cursor, span: SourceSpan) -> SourceSpan:
+        """The whole declaration of ``cursor``, whose name is at ``span``.
+
+        Inside a macro expansion it starts where the macro is used, like the name.
+        """
+        start = cursor.extent.start
+        return SourceSpan(
+            SourcePos(span.start.path, start.offset, start.line, start.column), span.end_offset
+        )
 
     def _diagnostic_position(self, location: SourceLocation) -> SourcePos | None:
         file = location.file
