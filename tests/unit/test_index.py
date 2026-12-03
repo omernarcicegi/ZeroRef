@@ -324,3 +324,35 @@ def test_a_file_is_read_once_so_the_analysis_sees_one_version_of_it(tmp_path: Pa
     second = (index.keep_markers(ws.path("main.c")), index.role_of(ws.path("main.c")))
 
     assert second == first
+
+
+def test_a_declaration_has_the_attributes_it_has_in_any_configuration(ws: Workspace) -> None:
+    plain = beta(ws)
+    volatile = member(ws.span("regs.h", "beta"), "T", attributes={SymbolAttribute.VOLATILE})
+
+    index = build_index(ws, Unit((plain,)), Unit((volatile,), configuration="Release"))
+
+    assert index.declarations(plain.symbol_id) == (volatile,)
+    assert index.layout_reasons(record_id("T")) == {LayoutReason.VOLATILE}
+
+
+def test_a_declaration_keeps_its_record_type_from_any_configuration(ws: Workspace) -> None:
+    place = ws.span("main.c", "regs")
+    untyped = decl(place, "regs", SymbolKind.GLOBAL)
+    typed = decl(place, "regs", SymbolKind.GLOBAL, type_record_id=record_id("T"))
+
+    index = build_index(ws, Unit((untyped,)), Unit((typed,), configuration="Release"))
+
+    assert index.declarations("c:@regs") == (typed,)
+
+
+@pytest.mark.parametrize("kind", [SymbolKind.LOCAL, SymbolKind.PARAMETER])
+def test_configured_names_do_not_match_locals_or_parameters(
+    tmp_path: Path, kind: SymbolKind
+) -> None:
+    ws = workspace(tmp_path, {"main.c": MAIN}, {"layout_sensitive": ["*Regs"]})
+    local = decl(ws.span("main.c", "regs"), "run::tmpRegs", kind, type_record_id=record_id("Point"))
+
+    index = build_index(ws, Unit((local,)))
+
+    assert index.layout_reasons(record_id("Point")) == frozenset()

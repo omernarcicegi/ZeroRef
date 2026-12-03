@@ -40,6 +40,9 @@ _ATTRIBUTE_REASONS = {
 # Objects that assembly code can name: the ones with a linker symbol.
 _LINKED_OBJECTS = frozenset({SymbolKind.GLOBAL, SymbolKind.STATIC})
 _ASM = frozenset({MentionKind.ASM})
+# Names that identify a record for the configured layout-sensitive patterns:
+# its typedefs and its linker-visible instances, but not locals or parameters.
+_NAMED_FOR_LAYOUT = _LINKED_OBJECTS | {SymbolKind.TYPEDEF}
 
 _ReferenceKey = tuple[str, int, AccessKind]
 _PlaceKey = tuple[str, int, int]
@@ -144,8 +147,7 @@ class IndexBuilder:
 
     def add(self, facts: TranslationUnitFacts) -> None:
         for symbol in facts.symbols:
-            place = (symbol.span.start.path, symbol.span.start.offset)
-            self._declarations.setdefault(symbol.symbol_id, {}).setdefault(place, symbol)
+            self._add_declaration(symbol)
         for reference in facts.references:
             self._add_reference(reference)
         for init in facts.positional_inits:
@@ -196,6 +198,20 @@ class IndexBuilder:
             ),
         )
         return SymbolIndex(facts, self._sources)
+
+    def _add_declaration(self, symbol: SymbolDecl) -> None:
+        found = self._declarations.setdefault(symbol.symbol_id, {})
+        place = (symbol.span.start.path, symbol.span.start.offset)
+        known = found.setdefault(place, symbol)
+        # A macro such as a volatile qualifier can differ between configurations;
+        # what makes a declaration risky in any of them holds for all.
+        merged = dataclasses.replace(
+            known,
+            attributes=known.attributes | symbol.attributes,
+            type_record_id=known.type_record_id or symbol.type_record_id,
+        )
+        if merged != known:
+            found[place] = merged
 
     def _add_reference(self, reference: Reference) -> None:
         start = reference.span.start
@@ -257,7 +273,8 @@ class _LayoutReasons:
                 self._contained.setdefault(record_id, set()).add(type_record_id)
         if type_record_id is None:
             return
-        self._names.setdefault(type_record_id, set()).add(symbol.name)
+        if symbol.kind in _NAMED_FOR_LAYOUT:
+            self._names.setdefault(type_record_id, set()).add(symbol.name)
         if SymbolAttribute.VOLATILE in symbol.attributes:
             self._add(type_record_id, LayoutReason.VOLATILE)
         if SymbolAttribute.UNION_MEMBER in symbol.attributes:
