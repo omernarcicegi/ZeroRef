@@ -4,6 +4,7 @@ The page loads nothing from outside. Every value reaches the page through
 the escaping template, and the filter script reads only data attributes.
 """
 
+import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from functools import cache
@@ -27,8 +28,8 @@ from zeroref.report import (
 )
 
 _TEMPLATE = "report.html.j2"
-_LINE_END = "\r"
-_NEWLINE = "\n"
+# Clang ends a line at CR LF, LF or a lone CR, and nowhere else.
+_LINE_BREAK = re.compile(r"\r\n|\r|\n")
 # Lines of source shown before and after the line of a finding.
 _CONTEXT_LINES = 3
 _CONFIDENCE_LABELS = {
@@ -46,11 +47,11 @@ class SourceReader:
         self._lines: dict[str, list[str]] = {}
 
     def lines(self, path: str) -> list[str]:
-        """The lines of a file; a line ends at a newline only, as for a compiler."""
+        """The lines of a file, counted as the compiler counts them."""
         found = self._lines.get(path)
         if found is None:
             text = decode_for_display(read_source(path), self._fallback_encoding)
-            found = [line.removesuffix(_LINE_END) for line in text.split(_NEWLINE)]
+            found = _LINE_BREAK.split(text)
             self._lines[path] = found
         return found
 
@@ -135,7 +136,10 @@ def _snippet(lines: list[str], line: int) -> tuple[_SourceLine, ...]:
 
 def _write(span: SourceSpan, paths: PathFormatter, sources: SourceReader) -> _Write:
     start = span.start
-    return _Write(location(start, paths), sources.lines(start.path)[start.line - 1].strip())
+    lines = sources.lines(start.path)
+    # The file may have changed since it was analyzed.
+    text = lines[start.line - 1].strip() if start.line <= len(lines) else ""
+    return _Write(location(start, paths), text)
 
 
 def _labels(lang: Language) -> Callable[[str], str]:

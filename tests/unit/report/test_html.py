@@ -1,3 +1,4 @@
+import dataclasses
 import re
 from pathlib import Path
 
@@ -154,3 +155,22 @@ def test_an_unreadable_source_file_is_named_in_the_error(tmp_path: Path) -> None
 
     with pytest.raises(SourceReadError, match=r"gone\.c"):
         SourceReader(FALLBACK).lines(str(missing))
+
+
+def test_a_lone_carriage_return_ends_a_line_as_for_the_compiler(tmp_path: Path) -> None:
+    path = tmp_path / "old_mac.c"
+    path.write_bytes(b"int a;\rint b;\r\nint c;\n")
+
+    assert SourceReader(FALLBACK).lines(str(path))[:3] == ["int a;", "int b;", "int c;"]
+
+
+def test_a_write_past_the_end_of_a_changed_file_shows_no_text(ws: Workspace) -> None:
+    finding = run_analysis(ws, unit(ws)).findings[-1]
+    write = finding.related[0]
+    beyond = dataclasses.replace(write, start=dataclasses.replace(write.start, line=99))
+    result = run_analysis(ws, unit(ws))
+    moved = dataclasses.replace(result, findings=(dataclasses.replace(finding, related=(beyond,)),))
+
+    html = render_html(Report(moved, ws.root), SUMMARY, SourceReader(FALLBACK), Language.EN)
+
+    assert "main.c:99:5" in html
