@@ -16,89 +16,201 @@ sparse_paths = [
     "libraries/communications/usb/f2838x",
 ]
 
-# expect_complete_parse = false marks groups whose projects depend on files that are
-# not part of the core SDK (generated SysConfig output or separate TI repositories).
-
 [[example_group]]
 path = "driverlib/f2838x/examples/c28x_dual/ipc"
 cores = ["c28x"]
 purpose = "CPU1/CPU2 inter-processor communication with shared data"
-expect_complete_parse = true
 
 [[example_group]]
 path = "driverlib/f2838x/examples/c28x_cm/ipc"
 cores = ["c28x", "cm"]
 purpose = "C28x/CM inter-processor communication across architectures"
-expect_complete_parse = true
 
 [[example_group]]
 path = "driverlib/f2838x/examples/c28x/cla"
 cores = ["c28x", "cla"]
 purpose = "CLA tasks sharing variables with the CPU through memory sections"
-expect_complete_parse = true
 
 [[example_group]]
 path = "driverlib/f2838x/examples/c28x_dual/cla"
 cores = ["c28x", "cla"]
 purpose = "CLA usage in a dual-core CPU1/CPU2 workspace"
-expect_complete_parse = true
 
 [[example_group]]
 path = "device_support/f2838x/examples/cpu1/cla"
 cores = ["c28x", "cla"]
 purpose = "Bitfield register headers combined with CLA code"
-expect_complete_parse = true
 
 [[example_group]]
 path = "device_support/f2838x/examples/cpu1/sdfm"
 cores = ["c28x", "cla"]
 purpose = "Bitfield register structs, CLA and filter configuration structs"
-expect_complete_parse = true
 
 [[example_group]]
 path = "device_support/f2838x/examples/cpu1/epwm"
 cores = ["c28x"]
 purpose = "Bitfield register access patterns (union all/bit)"
-expect_complete_parse = true
 
 [[example_group]]
 path = "device_support/f2838x/examples/cpu1/emif"
 cores = ["c28x"]
 purpose = "External memory interface with assembly sources"
-expect_complete_parse = true
 
 [[example_group]]
 path = "driverlib/f2838x/examples/c28x/usb"
 cores = ["c28x"]
 purpose = "Largest C28x example code base built on the USB library"
-expect_complete_parse = false
 
 [[example_group]]
 path = "driverlib/f2838x/examples/c28x/fsi"
 cores = ["c28x", "cla"]
 purpose = "Large driverlib examples with CLA and SysConfig-generated code"
-expect_complete_parse = false
 
 [[example_group]]
 path = "driverlib/f2838x/examples/c28x/sdfm"
 cores = ["c28x", "cla"]
 purpose = "Driverlib peripheral configuration with CLA filtering"
-expect_complete_parse = true
 
 [[example_group]]
 path = "driverlib/f2838x/examples/c28x/mcan"
 cores = ["c28x"]
 purpose = "CAN-FD message RAM structures and element layouts"
-expect_complete_parse = true
 
 [[example_group]]
 path = "driverlib/f2838x/examples/cm/usb"
 cores = ["c28x", "cm"]
 purpose = "Arm Cortex-M4 USB examples with C28x configuration projects"
-expect_complete_parse = false
 
 [[example_group]]
 path = "driverlib/f2838x/examples/cm/ethernet"
 cores = ["c28x", "cm"]
 purpose = "Arm Cortex-M4 Ethernet examples with descriptor structures"
-expect_complete_parse = true
+
+# Headers that an example includes but the core SDK lacks: generated SysConfig
+# output (board.h, c2000ware_libraries.h) or files of separate TI repositories.
+# A unit of these examples may fail only because of them; any other parse
+# error is a compatibility bug.
+
+[[known_missing]]
+spec = "driverlib/f2838x/examples/c28x/cla/CCS/cla_ex1_asin.projectspec"
+headers = ["board.h"]
+
+[[known_missing]]
+spec = "driverlib/f2838x/examples/c28x/cla/CCS/cla_ex2_atan.projectspec"
+headers = ["board.h"]
+
+[[known_missing]]
+spec = "driverlib/f2838x/examples/c28x/cla/CCS/cla_ex3_background_nesting_task.projectspec"
+headers = ["board.h"]
+
+[[known_missing]]
+spec = "driverlib/f2838x/examples/c28x/cla/CCS/cla_ex4_pwm_control.projectspec"
+headers = ["board.h"]
+
+[[known_missing]]
+spec = "driverlib/f2838x/examples/c28x/cla/CCS/cla_ex5_adc_just_in_time.projectspec"
+headers = ["board.h"]
+
+[[known_missing]]
+spec = "driverlib/f2838x/examples/c28x/cla/CCS/cla_ex6_cpu_offloading.projectspec"
+headers = ["DCLCLA.h", "DCLF32.h", "board.h"]
+
+[[known_missing]]
+spec = "driverlib/f2838x/examples/c28x/cla/CCS/cla_ex7_shared_resource_handling.projectspec"
+headers = ["board.h"]
+
+[[known_missing]]
+spec = "driverlib/f2838x/examples/c28x/cla/CCS/empty_driverlib_cla_project.projectspec"
+headers = ["board.h", "c2000ware_libraries.h"]
+
+[[known_missing]]
+spec = "driverlib/f2838x/examples/c28x/fsi/CCS/fsi_ex3_loopback_dmacontrol.projectspec"
+headers = ["board.h", "device.h", "driverlib.h"]
+
+[[known_missing]]
+spec = "driverlib/f2838x/examples/c28x/mcan/CCS/mcan_ex3_loopback_syscfg.projectspec"
+headers = ["board.h"]
+
+[[known_missing]]
+spec = "driverlib/f2838x/examples/c28x/usb/CCS/usb_ex10_host_hub.projectspec"
+headers = ["scistdio.h", "ustdlib.h"]
+
+[[known_missing]]
+spec = "driverlib/f2838x/examples/c28x/usb/CCS/usb_ex1_dev_serial.projectspec"
+headers = ["board.h", "c2000ware_libraries.h", "usb_structs.h", "ustdlib.h"]
+
+[[known_missing]]
+spec = "driverlib/f2838x/examples/c28x/usb/CCS/usb_ex2_dev_mouse.projectspec"
+headers = ["board.h", "c2000ware_libraries.h", "scistdio.h", "usb_structs.h"]
+
+[[known_missing]]
+spec = "driverlib/f2838x/examples/c28x/usb/CCS/usb_ex3_dev_keyboard.projectspec"
+headers = ["board.h", "c2000ware_libraries.h", "scistdio.h", "usb_structs.h"]
+
+[[known_missing]]
+spec = "driverlib/f2838x/examples/c28x/usb/CCS/usb_ex4_dev_bulk.projectspec"
+headers = ["board.h", "c2000ware_libraries.h", "scistdio.h", "usb_structs.h"]
+
+[[known_missing]]
+spec = "driverlib/f2838x/examples/c28x/usb/CCS/usb_ex5_host_mouse.projectspec"
+headers = ["board.h", "c2000ware_libraries.h", "scistdio.h"]
+
+[[known_missing]]
+spec = "driverlib/f2838x/examples/c28x/usb/CCS/usb_ex6_host_keyboard.projectspec"
+headers = ["board.h", "c2000ware_libraries.h", "scistdio.h"]
+
+[[known_missing]]
+spec = "driverlib/f2838x/examples/c28x/usb/CCS/usb_ex7_host_msc.projectspec"
+headers = ["board.h", "c2000ware_libraries.h", "cmdline.h", "fatfs/src/ff.h", "scistdio.h"]
+
+[[known_missing]]
+spec = "driverlib/f2838x/examples/c28x/usb/CCS/usb_ex8_dual_detect.projectspec"
+headers = ["board.h", "c2000ware_libraries.h", "scistdio.h", "usb_structs.h"]
+
+[[known_missing]]
+spec = "driverlib/f2838x/examples/c28x/usb/CCS/usb_ex9_dev_bulk_throughput.projectspec"
+headers = ["board.h", "c2000ware_libraries.h", "scistdio.h", "usb_structs.h"]
+
+[[known_missing]]
+spec = "driverlib/f2838x/examples/c28x_dual/ipc/CCS/ipc_ex3_basic_sysconfig.projectspec"
+headers = ["board.h"]
+
+[[known_missing]]
+spec = "driverlib/f2838x/examples/c28x_dual/ipc/CCS/ipc_ex4_msgqueue_sysconfig.projectspec"
+headers = ["board.h"]
+
+[[known_missing]]
+spec = "driverlib/f2838x/examples/cm/usb/CCS/usb_ex1_device_serial_cm.projectspec"
+headers = ["ustdlib.h"]
+
+[[known_missing]]
+spec = "driverlib/f2838x/examples/cm/usb/CCS/usb_ex2_device_mouse_cm.projectspec"
+headers = ["uartstdio.h"]
+
+[[known_missing]]
+spec = "driverlib/f2838x/examples/cm/usb/CCS/usb_ex3_device_keyboard_cm.projectspec"
+headers = ["uartstdio.h"]
+
+[[known_missing]]
+spec = "driverlib/f2838x/examples/cm/usb/CCS/usb_ex4_device_bulk_cm.projectspec"
+headers = ["uartstdio.h"]
+
+[[known_missing]]
+spec = "driverlib/f2838x/examples/cm/usb/CCS/usb_ex5_host_mouse_cm.projectspec"
+headers = ["uartstdio.h"]
+
+[[known_missing]]
+spec = "driverlib/f2838x/examples/cm/usb/CCS/usb_ex6_host_keyboard_cm.projectspec"
+headers = ["uartstdio.h"]
+
+[[known_missing]]
+spec = "driverlib/f2838x/examples/cm/usb/CCS/usb_ex7_host_msc_cm.projectspec"
+headers = ["cmdline.h", "fatfs/src/ff.h", "uartstdio.h"]
+
+[[known_missing]]
+spec = "driverlib/f2838x/examples/cm/usb/CCS/usb_ex8_device_bulk_throughput_cm.projectspec"
+headers = ["uartstdio.h"]
+
+[[known_missing]]
+spec = "driverlib/f2838x/examples/cm/usb/CCS/usb_ex9_host_hub_cm.projectspec"
+headers = ["uartstdio.h", "ustdlib.h"]
