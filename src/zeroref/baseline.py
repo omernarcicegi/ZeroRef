@@ -54,7 +54,7 @@ class Baseline:
 
 
 def fingerprint(finding: Finding, root: Path) -> str:
-    return _key(finding.rule, finding.symbol.qualified_name, _file_of(finding, PathFormatter(root)))
+    return _fingerprint(finding, PathFormatter(root))
 
 
 def write_baseline(findings: Iterable[Finding], path: Path, root: Path) -> None:
@@ -99,17 +99,22 @@ def split_new(
     findings: Iterable[Finding], baseline: Baseline, root: Path
 ) -> tuple[list[Finding], list[Finding]]:
     """The findings that the baseline does not know, and those it does."""
+    paths = PathFormatter(root)
     remaining = Counter(baseline.counts)
     new: list[Finding] = []
     known: list[Finding] = []
     for finding in findings:
-        key = fingerprint(finding, root)
+        key = _fingerprint(finding, paths)
         if remaining[key] > 0:
             remaining[key] -= 1
             known.append(finding)
         else:
             new.append(finding)
     return new, known
+
+
+def _fingerprint(finding: Finding, paths: PathFormatter) -> str:
+    return _key(finding.rule, finding.symbol.qualified_name, _file_of(finding, paths))
 
 
 def _file_of(finding: Finding, paths: PathFormatter) -> str:
