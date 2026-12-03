@@ -41,3 +41,7 @@ class BaselineError(ZeroRefError):
 
 class SourceReadError(ZeroRefError):
     code = "ZR-C005"
+
+
+class ReportError(ZeroRefError):
+    code = "ZR-C006"

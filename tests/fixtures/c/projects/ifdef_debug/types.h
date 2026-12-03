@@ -1,0 +1,6 @@
+#ifndef TYPES_H
+#define TYPES_H
+
+typedef struct { int a; int b; } myType_t;
+
+#endif

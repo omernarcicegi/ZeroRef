@@ -7,6 +7,8 @@ from zeroref.errors import (
     ConfigError,
     ExitCode,
     ParseSetupError,
+    ReportError,
+    SourceReadError,
     ZeroRefError,
 )
 
@@ -68,7 +70,15 @@ def test_unexpected_exception_with_debug_prints_traceback(
 
 
 def test_every_error_type_has_a_distinct_code() -> None:
-    error_types = (ZeroRefError, ConfigError, CcsImportError, ParseSetupError, BaselineError)
+    error_types = (
+        ZeroRefError,
+        ConfigError,
+        CcsImportError,
+        ParseSetupError,
+        BaselineError,
+        SourceReadError,
+        ReportError,
+    )
 
     codes = [error_type.code for error_type in error_types]
 
