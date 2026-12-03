@@ -17,6 +17,7 @@ from pathlib import Path
 
 from zeroref.c_text import blank, blank_comments
 from zeroref.discovery import SourceSet
+from zeroref.files import read_source
 from zeroref.model import FileKind, FileRole, SourcePos, SourceSpan
 
 
@@ -128,14 +129,14 @@ def _add(by_name: dict[str, list[Mention]], mention: Mention) -> None:
 
 def _text_mentions(path: str, kind: MentionKind) -> Iterator[Mention]:
     hidden = _ASM_HIDDEN if kind is MentionKind.ASM else _LINKER_HIDDEN
-    code = blank(Path(path).read_bytes(), hidden)
+    code = blank(read_source(path), hidden)
     lines = _LineIndex(code)
     for match in _TEXT_NAME.finditer(code):
         yield Mention(_name(match.group()), kind, lines.position(path, match.start()))
 
 
 def _c_mentions(path: str, inactive: Sequence[SourceSpan]) -> Iterator[Mention]:
-    raw = Path(path).read_bytes()
+    raw = read_source(path)
     code = blank(raw)
     lines = _LineIndex(code)
     yield from _inline_asm_mentions(path, raw, lines)

@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 
 from zeroref.discovery import FileClassifier, SourceFile, SourceSet, file_kind
+from zeroref.errors import SourceReadError
 from zeroref.globs import compile_glob
 from zeroref.model import FileRole, SourcePos, SourceSpan
 from zeroref.text_scan import Mention, MentionIndex, MentionKind, scan_text_mentions
@@ -249,3 +250,12 @@ def test_overlapping_inactive_ranges_mention_a_name_once(tmp_path: Path) -> None
     index = scan(tmp_path, {"main.c": raw}, {"main.c": [inner, outer]})
 
     assert [item.kind for item in index.mentions("shared_name")] == [MentionKind.INACTIVE]
+
+
+@pytest.mark.parametrize("name", ["main.c", "boot.asm"])
+def test_a_file_that_disappears_is_named_in_the_error(tmp_path: Path, name: str) -> None:
+    sources = source_set(tmp_path, {name: b"int x;\n"})
+    (tmp_path / name).unlink()
+
+    with pytest.raises(SourceReadError, match=name.replace(".", r"\.")):
+        scan_text_mentions(sources, {})

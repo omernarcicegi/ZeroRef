@@ -7,13 +7,12 @@ the escaping template, and the filter script reads only data attributes.
 from collections.abc import Callable
 from dataclasses import dataclass
 from functools import cache
-from pathlib import Path
 
 from jinja2 import Environment, PackageLoader, StrictUndefined
 
 from zeroref import __version__
 from zeroref.encoding import decode_for_display
-from zeroref.errors import SourceReadError
+from zeroref.files import read_source
 from zeroref.i18n import MessageKey, translate
 from zeroref.model import Confidence, Finding, Fixability, Language, SourceSpan
 from zeroref.report import (
@@ -50,11 +49,7 @@ class SourceReader:
         """The lines of a file; a line ends at a newline only, as for a compiler."""
         found = self._lines.get(path)
         if found is None:
-            try:
-                raw = Path(path).read_bytes()
-            except OSError as error:
-                raise SourceReadError(f"cannot read {path}: {error.strerror}") from error
-            text = decode_for_display(raw, self._fallback_encoding)
+            text = decode_for_display(read_source(path), self._fallback_encoding)
             found = [line.removesuffix(_LINE_END) for line in text.split(_NEWLINE)]
             self._lines[path] = found
         return found

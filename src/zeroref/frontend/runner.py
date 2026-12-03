@@ -1,6 +1,6 @@
 """Extraction of facts from many compile jobs in parallel worker processes."""
 
-from collections.abc import Sequence
+from collections.abc import Generator, Sequence
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
 from functools import cache
@@ -26,33 +26,37 @@ class JobFailure:
 
 
 @dataclass(frozen=True, slots=True)
-class ExtractionResult:
-    facts: tuple[TranslationUnitFacts, ...]  # in the order of the jobs
-    failures: tuple[JobFailure, ...]
-
-
-@dataclass(frozen=True, slots=True)
 class _Session:
     index: Index
     overlays: OverlayCache
 
 
-def run_extraction(jobs: Sequence[CompileJob], *, workers: int) -> ExtractionResult:
-    """Parse every job and extract its facts, using ``workers`` processes."""
+Outcome = TranslationUnitFacts | JobFailure
+
+
+def run_extraction(jobs: Sequence[CompileJob], *, workers: int) -> Generator[Outcome, None, None]:
+    """Parse every job and extract its facts, using ``workers`` processes.
+
+    Outcomes come in the order of the jobs, one at a time, so that a caller
+    can merge them without holding the facts of every unit at once.
+    """
     if workers < 1:
         raise ValueError(f"workers must be at least 1, not {workers}")
     if workers == 1 or len(jobs) <= 1:
-        outcomes = [_extract(job) for job in jobs]
-    else:
-        with ProcessPoolExecutor(min(workers, len(jobs))) as pool:
-            outcomes = list(pool.map(_extract, jobs, chunksize=_CHUNK_SIZE))
-    return ExtractionResult(
-        facts=tuple(item for item in outcomes if isinstance(item, TranslationUnitFacts)),
-        failures=tuple(item for item in outcomes if isinstance(item, JobFailure)),
-    )
+        return (_extract(job) for job in jobs)
+    return _in_workers(jobs, min(workers, len(jobs)))
 
 
-def _extract(job: CompileJob) -> TranslationUnitFacts | JobFailure:
+def _in_workers(jobs: Sequence[CompileJob], workers: int) -> Generator[Outcome, None, None]:
+    pool = ProcessPoolExecutor(workers)
+    try:
+        yield from pool.map(_extract, jobs, chunksize=_CHUNK_SIZE)
+    finally:
+        # A caller that stops early, or fails, must not wait for the queued jobs.
+        pool.shutdown(cancel_futures=True)
+
+
+def _extract(job: CompileJob) -> Outcome:
     session = _session()
     args = compat_args(job.core, job.configuration)
     try:

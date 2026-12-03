@@ -1,0 +1,108 @@
+import os
+from collections.abc import Iterator, Mapping, Sequence
+from pathlib import Path
+
+import pytest
+
+from zeroref import pipeline
+from zeroref.config.schema import WorkspaceConfig
+from zeroref.discovery import CompileJob
+from zeroref.frontend.runner import JobFailure
+from zeroref.model import RuleId
+from zeroref.pipeline import run_analysis, worker_count
+from zeroref.report import RunSummary
+from zeroref.suppression import UnknownKeepRule
+
+PHOTO = {
+    "types.h": "typedef struct { int a; int b; } myType_t;\n",
+    "main.c": (
+        '#include "types.h"\n'
+        "myType_t cursorVar = { .a = 0, .b = 10 };\n"
+        "int main(void) { return cursorVar.a; }\n"
+    ),
+}
+
+
+def workspace(root: Path, files: Mapping[str, str]) -> WorkspaceConfig:
+    for name, text in files.items():
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8", newline="\n")
+    resolved = root.resolve()
+    return WorkspaceConfig.model_validate(
+        {
+            "schema_version": 1,
+            "root": resolved,
+            "vendor": ["vendor/**"],
+            "projects": [
+                {
+                    "name": "app",
+                    "root": resolved,
+                    "configurations": [
+                        {"name": "Debug", "core": "c28x"},
+                        {"name": "Release", "core": "c28x"},
+                    ],
+                }
+            ],
+        }
+    )
+
+
+def normalized(path: Path) -> str:
+    return os.path.normcase(os.path.realpath(path))
+
+
+def test_written_but_never_read_member_is_found(tmp_path: Path) -> None:
+    run = run_analysis(workspace(tmp_path, PHOTO), workers=1)
+
+    (finding,) = run.result.findings
+    assert finding.rule is RuleId.WRITE_ONLY_MEMBER
+    assert finding.symbol.qualified_name == "myType_t::b"
+    assert [span.start.line for span in finding.related] == [2]
+    assert not run.result.degraded
+
+
+def test_summary_counts_what_was_analyzed(tmp_path: Path) -> None:
+    run = run_analysis(workspace(tmp_path, PHOTO), workers=2)
+
+    assert run.summary == RunSummary(projects=1, configurations=2, translation_units=2)
+
+
+def test_unknown_rules_in_keep_markers_of_project_files_are_listed(tmp_path: Path) -> None:
+    files = {
+        **PHOTO,
+        "keep.c": "int spare; // zeroref:keep(unused-globl)\n",
+        "vendor/lib.c": "int other; // zeroref:keep(nope)\n",
+    }
+
+    run = run_analysis(workspace(tmp_path, files), workers=1)
+
+    assert run.unknown_keep_rules == (
+        UnknownKeepRule(normalized(tmp_path / "keep.c"), 1, "unused-globl"),
+    )
+
+
+def test_a_unit_that_cannot_be_built_degrades_the_analysis(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fail_every_job(jobs: Sequence[CompileJob], *, workers: int) -> Iterator[JobFailure]:
+        return (JobFailure(job, "cannot open file") for job in jobs)
+
+    monkeypatch.setattr(pipeline, "run_extraction", fail_every_job)
+
+    run = run_analysis(workspace(tmp_path, PHOTO), workers=1)
+
+    assert run.result.degraded
+    assert {problem.failure for problem in run.result.problems} == {"cannot open file"}
+    assert {problem.main_file for problem in run.result.problems} == {
+        normalized(tmp_path / "main.c")
+    }
+    assert {problem.configuration for problem in run.result.problems} == {"Debug", "Release"}
+
+
+def test_zero_workers_means_one_per_processor() -> None:
+    assert worker_count(0) == (os.cpu_count() or 1)
+
+
+def test_a_worker_count_is_kept() -> None:
+    assert worker_count(3) == 3
