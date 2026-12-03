@@ -244,6 +244,9 @@ def test_macro_used_in_macro_arguments_is_a_reference(tmp_path: Path) -> None:
         ),
         ("#ifndef CONFIG_H\n#define OTHER_H\n#define SIZE 4\n#endif\n", set()),
         ("#define SIZE 4\n", set()),
+        ("/** Notes ** with * stars **/\n#ifndef A_H\n#define A_H\n#endif\n", {"A_H"}),
+        # Many comments before a header without a guard once took exponential time.
+        ("/* note */\n" * 40 + "#define SIZE 4\n", set()),
     ],
 )
 def test_header_guards_are_marked(tmp_path: Path, header: str, guards: set[str]) -> None:

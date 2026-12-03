@@ -44,11 +44,12 @@ _USR_PREFIX = "c:"
 _USR_SEPARATOR = "@"
 # Joins a location-based USR and the full path of its file.
 _FILE_MARK = "|"
+# Whitespace and comments. A block comment cannot run past its own end, and the
+# possessive "*+" never backtracks, so a header without a guard fails in linear time.
+_BLANK = rb"(?:\s|/\*(?:[^*]|\*(?!/))*+\*/|//[^\n]*+)*+"
 _HEADER_GUARD = re.compile(
-    rb"\A(?:\s|/\*.*?\*/|//[^\n]*)*"
-    rb"#[ \t]*(?:ifndef[ \t]+(\w+)|if[ \t]+![ \t]*defined[ \t]*\(?[ \t]*(\w+))[^\n]*\n"
-    rb"(?:\s|/\*.*?\*/|//[^\n]*)*#[ \t]*define[ \t]+(\w+)",
-    re.DOTALL,
+    rb"\A" + _BLANK + rb"#[ \t]*(?:ifndef[ \t]+(\w+)|if[ \t]+![ \t]*defined[ \t]*\(?[ \t]*(\w+))"
+    rb"[^\n]*\n" + _BLANK + rb"#[ \t]*define[ \t]+(\w+)"
 )
 
 
