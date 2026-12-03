@@ -1,0 +1,156 @@
+import re
+from pathlib import Path
+
+import pytest
+
+from tests.builders import PROJECT, Unit, Workspace, decl, error, ref, run_analysis, workspace
+from zeroref import __version__
+from zeroref.errors import SourceReadError
+from zeroref.index import UnitProblem
+from zeroref.model import AccessKind, Language, SymbolAttribute, SymbolKind
+from zeroref.report import Report, RunSummary
+from zeroref.report.html import SourceReader, render_html
+from zeroref.suppression import UnknownKeepRule
+
+MAIN = """\
+    // Shown as text: </script><script>alert(1)</script>
+    int unusedGlobal;
+    volatile int written;
+    void run(void)
+    {
+        written = 1;
+    }
+"""
+SUMMARY = RunSummary(projects=1, configurations=2, translation_units=3)
+FALLBACK = "cp1254"
+
+
+@pytest.fixture
+def ws(tmp_path: Path) -> Workspace:
+    return workspace(tmp_path, {"main.c": MAIN})
+
+
+def unit(ws: Workspace) -> Unit:
+    unused = decl(ws.span("main.c", "unusedGlobal"), "unusedGlobal", SymbolKind.GLOBAL)
+    written = decl(
+        ws.span("main.c", "written"),
+        "written",
+        SymbolKind.GLOBAL,
+        attributes=(SymbolAttribute.VOLATILE,),
+    )
+    return Unit(
+        symbols=(unused, written),
+        references=(ref(written, AccessKind.WRITE, ws.span("main.c", "written", 2)),),
+    )
+
+
+def render(
+    ws: Workspace,
+    *units: Unit,
+    lang: Language = Language.EN,
+    problems: tuple[UnitProblem, ...] = (),
+    unknown_keep_rules: tuple[UnknownKeepRule, ...] = (),
+) -> str:
+    result = run_analysis(ws, *units, problems=problems)
+    report = Report(result, ws.root, 0, unknown_keep_rules)
+    return render_html(report, SUMMARY, SourceReader(FALLBACK), lang)
+
+
+def test_report_is_a_single_file_without_external_references(ws: Workspace) -> None:
+    html = render(ws, unit(ws))
+
+    assert "http://" not in html
+    assert "https://" not in html
+    assert not re.search(r"\b(?:src|href)\s*=", html)
+
+
+def test_source_text_that_looks_like_markup_is_escaped(ws: Workspace) -> None:
+    html = render(ws, unit(ws))
+
+    assert "&lt;/script&gt;&lt;script&gt;alert(1)&lt;/script&gt;" in html
+    assert html.count("<script") == 1  # the report's own filter script
+
+
+def test_two_runs_give_the_same_bytes(ws: Workspace) -> None:
+    assert render(ws, unit(ws)) == render(ws, unit(ws))
+
+
+def test_each_finding_shows_its_message_tags_and_source(ws: Workspace) -> None:
+    html = render(ws, unit(ws))
+
+    assert "global variable &#39;unusedGlobal&#39; is never used" in html
+    assert "write-only-global" in html
+    assert "volatile" in html
+    assert re.search(r"<span class=\"number\">2</span><span class=\"code\">int unusedGlobal;", html)
+
+
+def test_write_only_findings_list_their_writes(ws: Workspace) -> None:
+    html = render(ws, unit(ws))
+
+    assert "main.c:6:5" in html
+    assert "written = 1;" in html
+
+
+def test_findings_carry_the_values_that_the_filters_select(ws: Workspace) -> None:
+    html = render(ws, unit(ws))
+
+    assert 'data-rule="unused-global"' in html
+    assert 'data-confidence="certain"' in html
+    assert 'data-risks=" volatile "' in html
+    assert 'data-file="main.c"' in html
+    for name in ("rule", "confidence", "risks", "file"):
+        assert f'data-filter="{name}"' in html
+
+
+def test_report_shows_the_version_and_the_inputs(ws: Workspace) -> None:
+    html = render(ws, unit(ws))
+
+    assert __version__ in html
+    assert re.search(r"Translation units</dt>\s*<dd>3</dd>", html)
+
+
+def test_turkish_report(ws: Workspace) -> None:
+    html = render(ws, unit(ws), lang=Language.TR)
+
+    assert '<html lang="tr">' in html
+    assert "&#39;unusedGlobal&#39; global değişkeni hiç kullanılmıyor" in html
+    assert "Derleme birimleri" in html
+
+
+def test_degraded_report_lists_the_parse_errors(ws: Workspace) -> None:
+    problems = (UnitProblem(PROJECT, "Debug", ws.path("main.c"), (error(),)),)
+    warning = UnknownKeepRule(ws.path("main.c"), 2, "nope")
+
+    html = render(ws, unit(ws), problems=problems, unknown_keep_rules=(warning,))
+
+    assert "main.c: fatal error: &#39;board.h&#39; file not found" in html
+    assert "main.c:2: warning: unknown rule &#39;nope&#39; in zeroref:keep" in html
+    assert "DEGRADED" in html
+
+
+def test_snippets_of_files_in_the_fallback_encoding_read_correctly(ws: Workspace) -> None:
+    (ws.root / "main.c").write_bytes("// sayaç değeri\nint unusedGlobal;\n".encode("cp1254"))
+    unused = decl(ws.span("main.c", "unusedGlobal"), "unusedGlobal", SymbolKind.GLOBAL)
+
+    html = render(ws, Unit(symbols=(unused,)))
+
+    assert "sayaç değeri" in html
+
+
+def test_snippets_count_lines_by_newlines_only(ws: Workspace) -> None:
+    # A form feed is a line break for str.splitlines but not for a compiler.
+    (ws.root / "main.c").write_bytes(b"/* page\x0c */\r\nint unusedGlobal;\r\n")
+    unused = decl(ws.span("main.c", "unusedGlobal"), "unusedGlobal", SymbolKind.GLOBAL)
+
+    html = render(ws, Unit(symbols=(unused,)))
+
+    assert re.search(
+        r"<span class=\"number\">2</span><span class=\"code\">int unusedGlobal;<", html
+    )
+
+
+def test_an_unreadable_source_file_is_named_in_the_error(tmp_path: Path) -> None:
+    missing = tmp_path / "gone.c"
+
+    with pytest.raises(SourceReadError, match=r"gone\.c"):
+        SourceReader(FALLBACK).lines(str(missing))

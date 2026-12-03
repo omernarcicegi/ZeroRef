@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="{{ lang }}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ label("REPORT_TITLE") }}</title>
+<style>
+:root {
+  --bg: #ffffff; --fg: #1f2328; --muted: #59636e; --border: #d1d9e0;
+  --panel: #f6f8fa; --target: #fff8c5; --error: #cf222e; --tag: #ddf4ff; --manual: #ffebe9;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0d1117; --fg: #e6edf3; --muted: #9198a1; --border: #3d444d;
+    --panel: #151b23; --target: #3b2e00; --error: #ff7b72; --tag: #0c2d6b; --manual: #4c1a1d;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; padding: 16px; background: var(--bg); color: var(--fg);
+  font: 14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+main { max-width: 1100px; margin: 0 auto; }
+h1 { font-size: 22px; margin: 0 0 12px; }
+h2 { font-size: 16px; margin: 24px 0 8px; }
+dl.inputs { display: grid; grid-template-columns: max-content auto; gap: 2px 16px; margin: 0; }
+dl.inputs dt { color: var(--muted); }
+dl.inputs dd { margin: 0; }
+.totals { margin: 12px 0 0; padding: 0; list-style: none; font-weight: 600; }
+.degraded { color: var(--error); font-weight: 600; }
+.diagnostics { margin: 0; padding: 8px 12px; background: var(--panel); border: 1px solid var(--border);
+  border-radius: 6px; list-style: none; font-family: ui-monospace, Menlo, Consolas, monospace;
+  font-size: 12px; overflow-x: auto; }
+.filters { display: flex; flex-wrap: wrap; gap: 12px; align-items: end; margin: 24px 0 12px; }
+.filters label { display: flex; flex-direction: column; font-size: 12px; color: var(--muted); }
+.filters select { min-width: 160px; padding: 4px; background: var(--bg); color: var(--fg);
+  border: 1px solid var(--border); border-radius: 6px; }
+.finding { border: 1px solid var(--border); border-radius: 6px; margin: 0 0 12px; overflow: hidden; }
+.finding[hidden] { display: none; }
+.finding header { padding: 8px 12px; background: var(--panel); border-bottom: 1px solid var(--border); }
+.location { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12px; color: var(--muted); }
+.message { margin: 2px 0 6px; font-weight: 600; }
+.tag { display: inline-block; margin: 0 4px 2px 0; padding: 0 6px; border-radius: 10px;
+  background: var(--tag); font-size: 12px; }
+.tag.manual { background: var(--manual); }
+pre { margin: 0; padding: 8px 0; overflow-x: auto; font: 12px/1.5 ui-monospace, Menlo, Consolas, monospace; }
+pre .line { display: block; padding: 0 12px; }
+pre .line.target { background: var(--target); }
+pre .number { display: inline-block; min-width: 4ch; margin-right: 12px; text-align: right;
+  color: var(--muted); user-select: none; }
+.writes { margin: 0; padding: 8px 12px 8px 32px; border-top: 1px solid var(--border); }
+.writes h3 { margin: 0 0 4px -20px; font-size: 12px; color: var(--muted); }
+.writes code { font-size: 12px; }
+</style>
+</head>
+<body>
+<main>
+<h1>{{ label("REPORT_TITLE") }}</h1>
+<dl class="inputs">
+  <dt>{{ label("VERSION") }}</dt>
+  <dd>{{ version }}</dd>
+  <dt>{{ label("PROJECTS") }}</dt>
+  <dd>{{ summary.projects }}</dd>
+  <dt>{{ label("CONFIGURATIONS") }}</dt>
+  <dd>{{ summary.configurations }}</dd>
+  <dt>{{ label("TRANSLATION_UNITS") }}</dt>
+  <dd>{{ summary.translation_units }}</dd>
+</dl>
+<ul class="totals">
+{% for line in totals %}
+  <li>{{ line }}</li>
+{% endfor %}
+</ul>
+{% if degraded %}
+<p class="degraded">{{ degraded }}</p>
+{% endif %}
+{% if diagnostics %}
+<h2>{{ label("DIAGNOSTICS") }}</h2>
+<ul class="diagnostics">
+{% for line in diagnostics %}
+  <li>{{ line }}</li>
+{% endfor %}
+</ul>
+{% endif %}
+{% if findings %}
+<div class="filters">
+  <label>{{ label("FILTER_RULE") }}
+    <select data-filter="rule">
+      <option value="">{{ label("FILTER_ALL") }}</option>
+{% for rule in rules %}
+      <option value="{{ rule }}">{{ rule }}</option>
+{% endfor %}
+    </select>
+  </label>
+  <label>{{ label("FILTER_CONFIDENCE") }}
+    <select data-filter="confidence">
+      <option value="">{{ label("FILTER_ALL") }}</option>
+{% for value, text in confidences %}
+      <option value="{{ value }}">{{ text }}</option>
+{% endfor %}
+    </select>
+  </label>
+  <label>{{ label("FILTER_RISK") }}
+    <select data-filter="risks">
+      <option value="">{{ label("FILTER_ALL") }}</option>
+{% for risk in risks %}
+      <option value="{{ risk }}">{{ risk }}</option>
+{% endfor %}
+    </select>
+  </label>
+  <label>{{ label("FILTER_FILE") }}
+    <select data-filter="file">
+      <option value="">{{ label("FILTER_ALL") }}</option>
+{% for file in files %}
+      <option value="{{ file }}">{{ file }}</option>
+{% endfor %}
+    </select>
+  </label>
+  <span>{{ label("SHOWN") }}: <output id="shown">{{ findings|length }}</output> / {{ findings|length }}</span>
+</div>
+{% for finding in findings %}
+<section class="finding" data-rule="{{ finding.rule }}" data-confidence="{{ finding.confidence }}" data-risks=" {{ finding.risks|join(' ') }} " data-file="{{ finding.file }}">
+  <header>
+    <div class="location">{{ finding.location }}</div>
+    <div class="message">{{ finding.message }}</div>
+    <span class="tag">{{ finding.rule }}</span>
+    <span class="tag">{{ finding.confidence_label }}</span>
+    <span class="tag{% if finding.reasons %} manual{% endif %}">{{ finding.fixability_label }}</span>
+{% for reason in finding.reasons %}
+    <span class="tag manual">{{ reason }}</span>
+{% endfor %}
+  </header>
+  <pre>{% for line in finding.snippet %}<span class="line{% if line.is_target %} target{% endif %}"><span class="number">{{ line.number }}</span><span class="code">{{ line.text }}</span></span>{% endfor %}</pre>
+{% if finding.writes %}
+  <div class="writes">
+    <h3>{{ label("WRITES") }}</h3>
+{% for write in finding.writes %}
+    <div><span class="location">{{ write.location }}</span> <code>{{ write.text }}</code></div>
+{% endfor %}
+  </div>
+{% endif %}
+</section>
+{% endfor %}
+<script>
+(function () {
+  "use strict";
+  var selects = document.querySelectorAll("select[data-filter]");
+  var findings = document.querySelectorAll(".finding");
+  var shown = document.getElementById("shown");
+  function matches(finding, select) {
+    var wanted = select.value;
+    if (!wanted) { return true; }
+    var key = select.getAttribute("data-filter");
+    var value = finding.getAttribute("data-" + key);
+    // Risks are a space-separated list padded with spaces.
+    return key === "risks" ? value.indexOf(" " + wanted + " ") >= 0 : value === wanted;
+  }
+  function apply() {
+    var count = 0;
+    findings.forEach(function (finding) {
+      var visible = Array.prototype.every.call(selects, function (select) {
+        return matches(finding, select);
+      });
+      finding.hidden = !visible;
+      if (visible) { count += 1; }
+    });
+    shown.textContent = String(count);
+  }
+  selects.forEach(function (select) { select.addEventListener("change", apply); });
+}());
+</script>
+{% endif %}
+</main>
+</body>
+</html>

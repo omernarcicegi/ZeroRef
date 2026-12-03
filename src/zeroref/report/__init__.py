@@ -1,15 +1,32 @@
 """What the reports show, shared by every report format."""
 
 import os
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path, PurePath
 
 from zeroref.analysis.analyzer import AnalysisResult
 from zeroref.i18n import MessageKey, translate
-from zeroref.model import Finding, Language, RuleId, SymbolKind
+from zeroref.model import (
+    Confidence,
+    DiagnosticSeverity,
+    Finding,
+    Fixability,
+    Language,
+    RuleId,
+    SourcePos,
+    SymbolKind,
+)
 from zeroref.suppression import UnknownKeepRule
 
+# Compiler keywords that tools look for; they are never translated.
+ERROR = "error"
+WARNING = "warning"
+NOTE = "note"
+_SEVERITY_KEYWORDS = {
+    DiagnosticSeverity.ERROR: ERROR,
+    DiagnosticSeverity.FATAL: f"fatal {ERROR}",
+}
 _SCOPE_SEPARATOR = "::"
 _RULE_MESSAGES: Mapping[RuleId, MessageKey] = {
     RuleId.UNUSED_MEMBER: MessageKey.UNUSED_MEMBER,
@@ -27,6 +44,15 @@ class Report:
     root: Path  # paths below it are shown relative to it
     hidden_by_baseline: int = 0  # findings left out because the baseline knows them
     unknown_keep_rules: tuple[UnknownKeepRule, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class RunSummary:
+    """What the analysis read, shown instead of a time stamp so reports stay reproducible."""
+
+    projects: int
+    configurations: int
+    translation_units: int
 
 
 class PathFormatter:
@@ -50,3 +76,56 @@ def finding_message(finding: Finding, lang: Language) -> str:
         owner = symbol.qualified_name.rpartition(_SCOPE_SEPARATOR)[0]
         return translate(key, lang, name=symbol.name, owner=owner)
     return translate(key, lang, name=symbol.name)
+
+
+def location(pos: SourcePos, paths: PathFormatter) -> str:
+    return f"{paths.format(pos.path)}:{pos.line}:{pos.column}"
+
+
+def diagnostic_lines(report: Report, paths: PathFormatter, lang: Language) -> list[str]:
+    """Parse problems, each shown once, then the unknown rules of keep markers."""
+    problems = dict.fromkeys(_problem_lines(report, paths, lang))
+    return [*problems, *_keep_lines(report, paths, lang)]
+
+
+def degraded_line(report: Report, lang: Language) -> str:
+    count = len(report.result.problems)
+    return f"{WARNING}: {translate(MessageKey.DEGRADED, lang, count=count)}"
+
+
+def _problem_lines(report: Report, paths: PathFormatter, lang: Language) -> Iterator[str]:
+    for problem in report.result.problems:
+        main_file = paths.format(problem.main_file)
+        if problem.failure is not None:
+            message = translate(MessageKey.UNIT_NOT_PARSED, lang, reason=problem.failure)
+            yield f"{main_file}: {ERROR}: {message}"
+        for diagnostic in problem.diagnostics:
+            keyword = _SEVERITY_KEYWORDS[diagnostic.severity]
+            pos = diagnostic.pos
+            # A diagnostic without a position belongs to the unit as a whole.
+            where = main_file if pos is None else location(pos, paths)
+            yield f"{where}: {keyword}: {diagnostic.message}"
+
+
+def _keep_lines(report: Report, paths: PathFormatter, lang: Language) -> Iterator[str]:
+    for item in report.unknown_keep_rules:
+        message = translate(MessageKey.UNKNOWN_KEEP_RULE, lang, rule=item.rule)
+        yield f"{paths.format(item.path)}:{item.line}: {WARNING}: {message}"
+
+
+def summary_lines(report: Report, lang: Language) -> Iterator[str]:
+    """The totals of the findings and how many the baseline hid."""
+    findings = report.result.findings
+    if not findings:
+        yield translate(MessageKey.NO_FINDINGS, lang)
+    else:
+        yield translate(
+            MessageKey.SUMMARY,
+            lang,
+            total=len(findings),
+            auto=sum(item.fixability is Fixability.AUTO for item in findings),
+            manual=sum(item.fixability is Fixability.MANUAL for item in findings),
+            uncertain=sum(item.confidence is Confidence.UNCERTAIN for item in findings),
+        )
+    if report.hidden_by_baseline:
+        yield translate(MessageKey.BASELINE_HIDDEN, lang, count=report.hidden_by_baseline)
