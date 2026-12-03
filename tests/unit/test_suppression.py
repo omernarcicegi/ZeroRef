@@ -120,6 +120,12 @@ def test_marker_keeps_a_declaration_written_over_several_lines(raw: bytes) -> No
     assert is_kept(helper, RuleId.UNUSED_FUNCTION, find_keep_markers(raw), ())
 
 
+def test_marker_alone_on_a_crlf_line_keeps_the_next_line() -> None:
+    markers = find_keep_markers(b"int a;\r\n// zeroref:keep\r\nint g;\r\n")
+
+    assert markers == {2: KeepMarker(None, own_line=True)}
+
+
 def test_several_markers_in_one_comment_add_up() -> None:
     markers = find_keep_markers(b"int g; // zeroref:keep zeroref:keep(unused-global)\n")
 

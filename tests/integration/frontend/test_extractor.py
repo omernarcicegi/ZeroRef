@@ -130,6 +130,20 @@ def test_symbol_from_a_macro_has_an_extent_around_its_name(tmp_path: Path) -> No
     assert found.extent.start.offset <= found.span.start.offset <= found.extent.end_offset
 
 
+def test_spans_in_a_file_with_crlf_line_ends_point_at_their_bytes(tmp_path: Path) -> None:
+    raw = b"static volatile int\r\ncounter = 0;\r\nvoid run(void) { counter = 1; }\r\n"
+    (tmp_path / MAIN_FILE).write_bytes(raw)
+
+    facts = extract_file(tmp_path / MAIN_FILE)
+
+    found = symbol(facts, "counter")
+    spans = [found.span, *(item.span for item in references(facts, "counter"))]
+    name_length = len(b"counter")
+    starts = [raw[span.start.offset : span.start.offset + name_length] for span in spans]
+    assert starts == [b"counter"] * 2
+    assert (found.extent.start.offset, found.span.start.line) == (0, 2)
+
+
 def test_symbol_span_starts_at_its_name(tmp_path: Path) -> None:
     facts = extract_source(tmp_path, "int first;\nint second = 2;\n")
 

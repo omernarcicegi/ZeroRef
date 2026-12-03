@@ -24,7 +24,8 @@ def write_sources(directory: Path, files: Mapping[str, str]) -> None:
     for name, text in files.items():
         path = directory / name
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(dedent(text), encoding="utf-8")
+        # Expected offsets count one byte per line end on every platform.
+        path.write_text(dedent(text), encoding="utf-8", newline="\n")
 
 
 def extract_file(
