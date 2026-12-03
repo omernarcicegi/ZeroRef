@@ -2,6 +2,8 @@ import os
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
+import pytest
+
 from zeroref.discovery import FileClassifier, SourceFile, SourceSet, file_kind
 from zeroref.globs import compile_glob
 from zeroref.model import FileRole, SourcePos, SourceSpan
@@ -64,6 +66,34 @@ def test_assembly_names_count_with_and_without_their_underscore(tmp_path: Path) 
     assert index.mentions("ghost") == ()
     assert index.mentions("star") == ()
     assert index.mentions("data") == ()
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        b'void f(void) { asm(" MOVL XAR6,#inpdata "); }\n',
+        b'void f(void) { __asm(" MOVL XAR6,#_inpdata"); }\n',
+        b'void f(void) { __asm__ volatile (" NOP\\n"\n  " MOVL XAR6,#inpdata"); }\n',
+    ],
+)
+def test_inline_assembly_in_c_names_symbols(tmp_path: Path, raw: bytes) -> None:
+    index = scan(tmp_path, {"main.c": raw})
+
+    assert [item.kind for item in index.mentions("inpdata")] == [MentionKind.ASM]
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        b'const char *text = " MOVL XAR6,#inpdata";\n',
+        b'// asm(" MOVL XAR6,#inpdata");\n',
+        b'void f(void) { asm(" .global n\\ninpdata_x"); }\n',
+    ],
+)
+def test_other_strings_and_escapes_are_no_inline_assembly(tmp_path: Path, raw: bytes) -> None:
+    index = scan(tmp_path, {"main.c": raw})
+
+    assert (index.mentions("inpdata"), index.mentions("ninpdata_x")) == ((), ())
 
 
 def test_numbers_in_assembly_are_not_names(tmp_path: Path) -> None:

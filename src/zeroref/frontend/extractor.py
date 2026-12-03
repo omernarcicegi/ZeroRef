@@ -1,6 +1,7 @@
 """Facts about symbols and their uses, read from one parsed translation unit."""
 
 import bisect
+import dataclasses
 import os
 import re
 from collections.abc import Callable
@@ -47,6 +48,17 @@ from zeroref.model import (
 )
 
 _RECORDS = (CursorKind.STRUCT_DECL, CursorKind.UNION_DECL, CursorKind.ENUM_DECL)
+_MEMBER_RECORD_PARENTS = frozenset({CursorKind.STRUCT_DECL, CursorKind.UNION_DECL})
+_VARIABLES = frozenset({SymbolKind.GLOBAL, SymbolKind.STATIC})
+_OBJECTS = frozenset(
+    {
+        SymbolKind.MEMBER,
+        SymbolKind.GLOBAL,
+        SymbolKind.STATIC,
+        SymbolKind.LOCAL,
+        SymbolKind.PARAMETER,
+    }
+)
 _DECLARATORS = frozenset({CursorKind.FIELD_DECL, CursorKind.VAR_DECL})
 _SCOPE_SEPARATOR = "::"
 _ANONYMOUS = "(anonymous)"
@@ -70,6 +82,8 @@ _HEADER_GUARD = re.compile(
 class _Node(Frame):
     symbol_id: str | None = None  # of a record or function
     scope: str | None = None  # qualified name of a record or function
+    owner_id: str | None = None  # of the record that members of a record are accessed through
+    in_union: bool = False  # a record whose members share the storage of a union
     packed: bool = False
     is_definition: bool = False
     children: list[Cursor] = field(default_factory=list)
@@ -179,7 +193,7 @@ class _Extractor:
             project=self._job.project,
             configuration=self._job.configuration.name,
             main_file=_normalized(str(self._job.main_file)),
-            symbols=tuple(self._symbols.values()),
+            symbols=self._finished_symbols(),
             references=self._finished_references(),
             layout_signals=tuple(self._layout_signals.values()),
             positional_inits=self._finished_positional_inits(),
@@ -219,32 +233,40 @@ class _Extractor:
         if visit in self._visited_records:
             return False
         self._visited_records.add(visit)
-        node.scope = self._record_scope(node, path[-2])
+        self._place_record(node, path[-2])
         node.packed = any(kind_of(child) == CursorKind.PACKED_ATTR for child in node.children)
         if _TAG_USR.search(node.symbol_id) and not cursor.is_anonymous():
             self._add_symbol(cursor, SymbolKind.TAG, node.scope)
         return True
 
-    def _record_scope(self, node: _Node, parent: _Node) -> str:
+    def _place_record(self, node: _Node, parent: _Node) -> None:
+        """Set the scope of a record and the record that its members are accessed through."""
         cursor = node.cursor
+        node.owner_id = node.symbol_id
         if not cursor.is_anonymous():
-            return str(cursor.spelling)
+            node.scope = str(cursor.spelling)
+            return
         declarator = _declarator_of(cursor, parent.children, node.index)
-        if declarator is None:
-            # The members of an anonymous member record belong to the enclosing record.
-            return parent.scope or _ANONYMOUS
-        return _qualified(parent.scope, declarator)
+        if declarator is not None:
+            node.scope = _qualified(parent.scope, declarator)
+            return
+        node.scope = parent.scope or _ANONYMOUS
+        if parent.kind in _MEMBER_RECORD_PARENTS:
+            # C reads the members of an anonymous member record as members of
+            # the enclosing record, which also holds their storage.
+            node.owner_id = parent.owner_id
+            node.in_union = parent.kind == CursorKind.UNION_DECL or parent.in_union
 
     def _field(self, node: _Node, path: list[_Node]) -> bool:
         record = path[-2]
         attributes = set()
         if node.cursor.is_bitfield():
             attributes.add(SymbolAttribute.BITFIELD)
-        if record.kind == CursorKind.UNION_DECL:
+        if record.kind == CursorKind.UNION_DECL or record.in_union:
             attributes.add(SymbolAttribute.UNION_MEMBER)
         if record.packed:
             attributes.add(SymbolAttribute.PACKED)
-        self._add_object(node.cursor, SymbolKind.MEMBER, record.scope, attributes, record.symbol_id)
+        self._add_object(node.cursor, SymbolKind.MEMBER, record.scope, attributes, record.owner_id)
         return True
 
     def _variable(self, node: _Node, path: list[_Node]) -> bool:
@@ -262,14 +284,20 @@ class _Extractor:
         else:
             kind = SymbolKind.STATIC if is_static else SymbolKind.LOCAL
             scope = _enclosing_function(path).scope
+        sections = [
+            child
+            for child in node.children
+            if kind_of(child) == CursorKind.UNEXPOSED_ATTR and is_section_attribute(child)
+        ]
+        if sections:
+            attributes.add(SymbolAttribute.SECTION)
         self._add_object(cursor, kind, scope, attributes)
         record = record_of(cursor.type)
         if record is not None:
             if scope is None:
                 self._placeable.setdefault(str(cursor.spelling), []).append(record)
-            for child in node.children:
-                if kind_of(child) == CursorKind.UNEXPOSED_ATTR and is_section_attribute(child):
-                    self._add_signal(record, LayoutReason.SECTION, self._span(child))
+            for child in sections:
+                self._add_signal(record, LayoutReason.SECTION, self._span(child))
         return True
 
     def _parameter(self, node: _Node, path: list[_Node]) -> bool:
@@ -416,8 +444,7 @@ class _Extractor:
         span = self._span(cursor)
         symbol_id = self._symbol_id(cursor)
         name = str(cursor.spelling)
-        # clang does not count macro definitions as definitions.
-        is_definition = kind is SymbolKind.MACRO or bool(cursor.is_definition())
+        is_definition = bool(cursor.is_definition()) or _defines_without_saying(cursor, kind)
         self._symbols.setdefault(
             (symbol_id, span.start.path, span.start.offset),
             SymbolDecl(
@@ -430,8 +457,19 @@ class _Extractor:
                 is_definition=is_definition,
                 record_id=record_id,
                 attributes=attributes,
+                type_record_id=self._type_record_id(cursor, kind),
             ),
         )
+
+    def _type_record_id(self, cursor: Cursor, kind: SymbolKind) -> str | None:
+        """The struct or union that an object or typedef is, or is an array of."""
+        if kind is SymbolKind.TYPEDEF:
+            record = record_of(cursor.underlying_typedef_type)
+        elif kind in _OBJECTS:
+            record = record_of(cursor.type)
+        else:
+            return None
+        return None if record is None else self._symbol_id(record)
 
     def _reference(
         self, cursor: Cursor, path: list[_Node], access: AccessKind | None = None
@@ -471,6 +509,17 @@ class _Extractor:
                 enclosing_function_id=item.enclosing_function_id,
             )
             for item in self._references.values()
+        )
+
+    def _finished_symbols(self) -> tuple[SymbolDecl, ...]:
+        # A declaration that a macro writes can only be changed by changing the macro use.
+        return tuple(
+            dataclasses.replace(
+                item, attributes=item.attributes | {SymbolAttribute.MACRO_GENERATED}
+            )
+            if item.kind is not SymbolKind.MACRO and self._in_macro(item.span)
+            else item
+            for item in self._symbols.values()
         )
 
     def _finished_positional_inits(self) -> tuple[PositionalInit, ...]:
@@ -592,6 +641,18 @@ def _span_at(path: str, source: bytes, start: int, end: int) -> SourceSpan:
 
 def _skip(node: _Node, path: list[_Node]) -> bool:
     return False
+
+
+def _defines_without_saying(cursor: Cursor, kind: SymbolKind) -> bool:
+    """True for definitions that clang does not count as such.
+
+    A macro definition defines the macro. A variable without ``extern`` and
+    without an initializer, such as ``int counter;``, is a tentative
+    definition, which C turns into a zero-initialized definition.
+    """
+    if kind is SymbolKind.MACRO:
+        return True
+    return kind in _VARIABLES and cursor.storage_class != StorageClass.EXTERN
 
 
 def _normalized(path: str) -> str:

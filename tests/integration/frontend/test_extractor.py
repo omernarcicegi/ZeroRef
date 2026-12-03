@@ -104,6 +104,59 @@ def test_members_of_anonymous_records(tmp_path: Path, source: str, name: str) ->
     assert symbol(facts, name).kind is SymbolKind.MEMBER
 
 
+@pytest.mark.parametrize(
+    ("source", "name", "record_id"),
+    [
+        ("struct Outer { union { int u1; long u2; }; int after; };", "Outer::u2", "c:@S@Outer"),
+        (
+            "struct Outer { struct { struct { int deep; }; }; };",
+            "Outer::deep",
+            "c:@S@Outer",
+        ),
+        ("typedef struct { int a; } T;", "T::a", "c:@SA@T"),
+    ],
+)
+def test_members_of_anonymous_member_records_belong_to_the_outer_record(
+    tmp_path: Path, source: str, name: str, record_id: str
+) -> None:
+    facts = extract_source(tmp_path, source)
+
+    assert symbol(facts, name).record_id == record_id
+
+
+def test_members_of_an_anonymous_record_inside_a_union_are_union_members(
+    tmp_path: Path,
+) -> None:
+    facts = extract_source(tmp_path, "union Reg { struct { int lo; int hi; }; long all; };")
+
+    assert SymbolAttribute.UNION_MEMBER in symbol(facts, "Reg::hi").attributes
+
+
+@pytest.mark.parametrize(
+    ("source", "name", "type_record_id"),
+    [
+        ("struct S { int a; };\nstruct S single;", "single", "c:@S@S"),
+        ("struct S { int a; };\nvolatile struct S many[2][3];", "many", "c:@S@S"),
+        ("typedef struct S { int a; } S_t;\nS_t named;", "named", "c:@S@S"),
+        ("typedef struct S { int a; } S_t;", "S_t", "c:@S@S"),
+        ("union U { int a; };\nunion U shared;", "shared", "c:@U@U"),
+        ("struct In { int a; };\nstruct Out { struct In in; };", "Out::in", "c:@S@In"),
+        ("struct S { int a; };\nint get(struct S s) { return s.a; }", "get::s", "c:@S@S"),
+        ("struct S { int a; };\nvoid run(void) { struct S local; }", "run::local", "c:@S@S"),
+        ("struct S { int a; };\nstruct S *pointer;", "pointer", None),
+        ("typedef struct S *S_p;", "S_p", None),
+        ("int plain;", "plain", None),
+        ("enum E { A };\nenum E state;", "state", None),
+    ],
+)
+def test_objects_and_typedefs_know_their_record_type(
+    tmp_path: Path, source: str, name: str, type_record_id: str | None
+) -> None:
+    facts = extract_source(tmp_path, source)
+
+    assert symbol(facts, name).type_record_id == type_record_id
+
+
 def test_each_declaration_is_recorded_once(tmp_path: Path) -> None:
     facts = extract_source(tmp_path, "typedef struct { struct { int y; } inner; } T;")
 
@@ -167,6 +220,12 @@ def test_symbol_span_starts_at_its_name(tmp_path: Path) -> None:
         ("struct __attribute__((packed)) S { int p; };", "S::p", {SymbolAttribute.PACKED}),
         ("struct S { int plain; };", "S::plain", set()),
         ("volatile int ready;", "ready", {SymbolAttribute.VOLATILE}),
+        ('int placed __attribute__((section("ramdata")));', "placed", {SymbolAttribute.SECTION}),
+        (
+            'struct S { int a; };\nstruct S kept __attribute__((section("ramdata")));',
+            "kept",
+            {SymbolAttribute.SECTION},
+        ),
         ("extern int shared;", "shared", {SymbolAttribute.EXTERN_DECL}),
         ("extern int defined = 1;", "defined", set()),
         ("interrupt void isr(void) {}", "isr", {SymbolAttribute.INTERRUPT}),
@@ -188,6 +247,47 @@ def test_extern_declaration_is_not_a_definition_nor_a_reference(tmp_path: Path) 
     assert [item.is_definition for item in declarations] == [False, False]
     assert {item.kind for item in declarations} == {SymbolKind.GLOBAL}
     assert references(facts, "shared") == []
+
+
+@pytest.mark.parametrize(
+    ("source", "generated"),
+    [
+        ("#define DEF_FLAG(n) static int n;\nDEF_FLAG(flag)", {"flag"}),
+        ("#define FIELD(n) int n;\nstruct S { FIELD(a) int b; };", {"S::a"}),
+        ("#define EXTERN extern\nEXTERN int shared;", set()),
+        ("#define WIDTH 4\nint buffer[WIDTH];", set()),
+    ],
+)
+def test_declarations_written_by_a_macro_are_marked(
+    tmp_path: Path, source: str, generated: set[str]
+) -> None:
+    facts = extract_source(tmp_path, source)
+
+    marked = {
+        item.qualified_name
+        for item in facts.symbols
+        if SymbolAttribute.MACRO_GENERATED in item.attributes
+    }
+
+    assert marked == generated
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "int counter;",
+        "static int counter;",
+        "extern int counter;\nint counter;",
+        "int counter;\nint counter;",
+        "void f(void) { static int counter; }",
+    ],
+)
+def test_a_variable_without_an_initializer_is_a_definition(tmp_path: Path, source: str) -> None:
+    facts = extract_source(tmp_path, source)
+
+    definitions = [item.is_definition for item in facts.symbols if item.name == "counter"]
+
+    assert definitions[-1] is True
 
 
 def test_own_initializer_is_not_a_reference(tmp_path: Path) -> None:

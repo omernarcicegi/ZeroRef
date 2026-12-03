@@ -1,0 +1,183 @@
+"""Findings of unused and write-only symbols in a ``SymbolIndex``.
+
+The analysis is conservative: anything that may read a symbol keeps it, and
+anything that makes removing it risky marks the finding for manual review.
+"""
+
+from collections.abc import Iterable
+from dataclasses import dataclass
+
+from zeroref.analysis.rules import RULES_BY_KIND, WRITES, AnalysisPolicy
+from zeroref.index import SymbolIndex, UnitProblem
+from zeroref.model import (
+    Confidence,
+    FileRole,
+    Finding,
+    Fixability,
+    LayoutReason,
+    Reference,
+    RiskKind,
+    RiskTag,
+    SourceSpan,
+    SymbolAttribute,
+    SymbolDecl,
+    SymbolKind,
+    Uncertainty,
+)
+from zeroref.suppression import is_kept
+from zeroref.text_scan import MentionKind
+
+# Vendor, generated and excluded code is read for its uses but never reported.
+_REPORTED_ROLES = frozenset({FileRole.PROJECT, FileRole.PUBLIC_API})
+# Assembly and linker command files name symbols that C code never sees used.
+_TEXT_USES = frozenset({MentionKind.ASM, MentionKind.LINKER_CMD})
+_PRAGMAS = frozenset({MentionKind.PRAGMA})
+_INACTIVE = frozenset({MentionKind.INACTIVE})
+_RETAIN_PRAGMA = "RETAIN"
+# TI pragmas that place a variable in a named section or at an address.
+_PLACEMENT_PRAGMAS = frozenset({"DATA_SECTION", "LOCATION"})
+_SECTION_RISK = RiskTag(RiskKind.LAYOUT_SENSITIVE, LayoutReason.SECTION)
+
+
+@dataclass(frozen=True, slots=True)
+class AnalysisResult:
+    findings: tuple[Finding, ...]  # by file, line, column and rule
+    problems: tuple[UnitProblem, ...]
+
+    @property
+    def degraded(self) -> bool:
+        """True if some unit was not fully seen, so every finding is uncertain."""
+        return bool(self.problems)
+
+
+def analyze(index: SymbolIndex, policy: AnalysisPolicy) -> AnalysisResult:
+    findings = [
+        finding
+        for symbol in index.symbols()
+        if (finding := _finding(index, policy, symbol)) is not None
+    ]
+    findings.sort(key=_order)
+    return AnalysisResult(tuple(findings), index.problems)
+
+
+def _finding(index: SymbolIndex, policy: AnalysisPolicy, symbol: SymbolDecl) -> Finding | None:
+    rules = RULES_BY_KIND.get(symbol.kind)
+    if rules is None:
+        return None
+    declarations = index.declarations(symbol.symbol_id)
+    if not _reportable(index, symbol, declarations):
+        return None
+    references = index.references(symbol.symbol_id)
+    if any(_is_use(index, item) for item in references) or _named_in_text(index, symbol.name):
+        return None
+    writes = _unique(item.span for item in references if item.access in WRITES)
+    rule = rules.write_only if writes else rules.unused
+    if rule not in policy.enabled_rules:
+        return None
+    for declaration in declarations:
+        markers = index.keep_markers(declaration.span.start.path)
+        if is_kept(declaration, rule, markers, policy.keep_names):
+            return None
+    uncertainty = _uncertainty(index, symbol, declarations)
+    risks = _risks(index, symbol, declarations)
+    manual_reasons = tuple(str(item) for item in (*risks, *uncertainty))
+    return Finding(
+        rule=rule,
+        symbol=symbol,
+        confidence=Confidence.UNCERTAIN if uncertainty else Confidence.CERTAIN,
+        uncertainty=uncertainty,
+        risks=risks,
+        fixability=Fixability.MANUAL if manual_reasons else Fixability.AUTO,
+        manual_reasons=manual_reasons,
+        related=writes,
+    )
+
+
+def _reportable(index: SymbolIndex, symbol: SymbolDecl, declarations: Iterable[SymbolDecl]) -> bool:
+    if any(index.role_of(item.span.start.path) not in _REPORTED_ROLES for item in declarations):
+        return False
+    # A variable that is only declared here is defined in assembly or a
+    # library, where it may well be read.
+    return symbol.kind is SymbolKind.MEMBER or symbol.is_definition
+
+
+def _is_use(index: SymbolIndex, reference: Reference) -> bool:
+    # A write that cannot be removed with the symbol keeps it: one inside a
+    # macro expansion, or one in vendor, generated or excluded code.
+    if reference.in_macro_expansion or reference.access not in WRITES:
+        return True
+    return index.role_of(reference.span.start.path) not in _REPORTED_ROLES
+
+
+def _named_in_text(index: SymbolIndex, name: str) -> bool:
+    if index.mentions(name, _TEXT_USES):
+        return True
+    return any(item.pragma == _RETAIN_PRAGMA for item in index.mentions(name, _PRAGMAS))
+
+
+def _uncertainty(
+    index: SymbolIndex, symbol: SymbolDecl, declarations: tuple[SymbolDecl, ...]
+) -> tuple[Uncertainty, ...]:
+    found: list[Uncertainty] = []
+    inactive = index.mentions(symbol.name, _INACTIVE)
+    if symbol.kind is SymbolKind.MEMBER:
+        inactive = tuple(item for item in inactive if item.member_access)
+    if inactive:
+        found.append(Uncertainty.INACTIVE_MENTION)
+    if any(SymbolAttribute.MACRO_GENERATED in item.attributes for item in declarations):
+        found.append(Uncertainty.MACRO_GENERATED)
+    if index.degraded:
+        found.append(Uncertainty.DEGRADED)
+    return tuple(found)
+
+
+def _risks(
+    index: SymbolIndex, symbol: SymbolDecl, declarations: tuple[SymbolDecl, ...]
+) -> tuple[RiskTag, ...]:
+    risks: list[RiskTag] = []
+    if symbol.record_id is not None:
+        reasons = index.layout_reasons(symbol.record_id)
+        ordered = (reason for reason in LayoutReason if reason in reasons)
+        risks.extend(RiskTag(RiskKind.LAYOUT_SENSITIVE, reason) for reason in ordered)
+    elif _is_placed(index, symbol, declarations):
+        risks.append(_SECTION_RISK)
+    if _is_volatile(index, symbol, declarations):
+        risks.append(RiskTag(RiskKind.VOLATILE))
+    inits = index.positional_inits(symbol.symbol_id)
+    if any(item.brace_elided for item in inits):
+        risks.append(RiskTag(RiskKind.BRACE_ELISION))
+    if any(item.from_macro for item in inits):
+        risks.append(RiskTag(RiskKind.IN_MACRO))
+    if any(index.role_of(item.span.start.path) is FileRole.PUBLIC_API for item in declarations):
+        risks.append(RiskTag(RiskKind.PUBLIC_API))
+    return tuple(risks)
+
+
+def _is_volatile(
+    index: SymbolIndex, symbol: SymbolDecl, declarations: tuple[SymbolDecl, ...]
+) -> bool:
+    """True if writing the symbol may be a volatile access, which hardware can observe."""
+    if any(SymbolAttribute.VOLATILE in item.attributes for item in declarations):
+        return True
+    # Writing a member of an instance writes the instance, and the record of
+    # the instance may hold volatile members.
+    record_id = symbol.type_record_id
+    return record_id is not None and LayoutReason.VOLATILE in index.layout_reasons(record_id)
+
+
+def _is_placed(
+    index: SymbolIndex, symbol: SymbolDecl, declarations: tuple[SymbolDecl, ...]
+) -> bool:
+    """True for a variable that a section attribute or a TI pragma places in memory."""
+    if any(SymbolAttribute.SECTION in item.attributes for item in declarations):
+        return True
+    return any(item.pragma in _PLACEMENT_PRAGMAS for item in index.mentions(symbol.name, _PRAGMAS))
+
+
+def _unique(spans: Iterable[SourceSpan]) -> tuple[SourceSpan, ...]:
+    return tuple(dict.fromkeys(spans))
+
+
+def _order(finding: Finding) -> tuple[str, int, int, str]:
+    start = finding.symbol.span.start
+    return (start.path, start.line, start.column, finding.rule)
