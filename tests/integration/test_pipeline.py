@@ -7,8 +7,10 @@ import pytest
 from zeroref import pipeline
 from zeroref.config.schema import WorkspaceConfig
 from zeroref.discovery import CompileJob
-from zeroref.frontend.runner import JobFailure
-from zeroref.model import RuleId
+from zeroref.errors import ParseSetupError
+from zeroref.frontend.runner import JobFailure, Outcome
+from zeroref.frontend.runner import run_extraction as real_run_extraction
+from zeroref.model import RuleId, TranslationUnitFacts
 from zeroref.pipeline import run_analysis, worker_count
 from zeroref.report import RunSummary
 from zeroref.suppression import UnknownKeepRule
@@ -23,7 +25,9 @@ PHOTO = {
 }
 
 
-def workspace(root: Path, files: Mapping[str, str]) -> WorkspaceConfig:
+def workspace(
+    root: Path, files: Mapping[str, str], projects: Sequence[str] = ("app",)
+) -> WorkspaceConfig:
     for name, text in files.items():
         path = root / name
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -36,13 +40,14 @@ def workspace(root: Path, files: Mapping[str, str]) -> WorkspaceConfig:
             "vendor": ["vendor/**"],
             "projects": [
                 {
-                    "name": "app",
+                    "name": name,
                     "root": resolved,
                     "configurations": [
                         {"name": "Debug", "core": "c28x"},
                         {"name": "Release", "core": "c28x"},
                     ],
                 }
+                for name in projects
             ],
         }
     )
@@ -82,22 +87,46 @@ def test_unknown_rules_in_keep_markers_of_project_files_are_listed(tmp_path: Pat
     )
 
 
+def test_a_file_shared_by_projects_warns_once(tmp_path: Path) -> None:
+    files = {**PHOTO, "keep.c": "int spare; // zeroref:keep(unused-globl)\n"}
+
+    run = run_analysis(workspace(tmp_path, files, ("cpu1", "cpu2")), workers=1)
+
+    assert [item.rule for item in run.unknown_keep_rules] == ["unused-globl"]
+
+
+def fail_in_release(jobs: Sequence[CompileJob], *, workers: int) -> Iterator[Outcome]:
+    for outcome in real_run_extraction(jobs, workers=workers):
+        if isinstance(outcome, TranslationUnitFacts) and outcome.configuration == "Release":
+            yield JobFailure(next(job for job in jobs if job.configuration.name == "Release"), "x")
+        else:
+            yield outcome
+
+
+def fail_every_job(jobs: Sequence[CompileJob], *, workers: int) -> Iterator[Outcome]:
+    return (JobFailure(job, "cannot open file") for job in jobs)
+
+
 def test_a_unit_that_cannot_be_built_degrades_the_analysis(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def fail_every_job(jobs: Sequence[CompileJob], *, workers: int) -> Iterator[JobFailure]:
-        return (JobFailure(job, "cannot open file") for job in jobs)
-
-    monkeypatch.setattr(pipeline, "run_extraction", fail_every_job)
+    monkeypatch.setattr(pipeline, "run_extraction", fail_in_release)
 
     run = run_analysis(workspace(tmp_path, PHOTO), workers=1)
 
+    (problem,) = run.result.problems
+    assert (problem.configuration, problem.failure) == ("Release", "x")
+    assert problem.main_file == normalized(tmp_path / "main.c")
     assert run.result.degraded
-    assert {problem.failure for problem in run.result.problems} == {"cannot open file"}
-    assert {problem.main_file for problem in run.result.problems} == {
-        normalized(tmp_path / "main.c")
-    }
-    assert {problem.configuration for problem in run.result.problems} == {"Debug", "Release"}
+
+
+def test_an_analysis_that_parsed_nothing_is_an_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(pipeline, "run_extraction", fail_every_job)
+
+    with pytest.raises(ParseSetupError, match="cannot open file"):
+        run_analysis(workspace(tmp_path, PHOTO), workers=1)
 
 
 def test_zero_workers_means_one_per_processor() -> None:

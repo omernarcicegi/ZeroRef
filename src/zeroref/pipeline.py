@@ -8,6 +8,7 @@ from zeroref.analysis.analyzer import AnalysisResult, analyze
 from zeroref.analysis.rules import AnalysisPolicy
 from zeroref.config.schema import WorkspaceConfig
 from zeroref.discovery import SourceSet, discover_sources
+from zeroref.errors import ParseSetupError
 from zeroref.frontend.runner import JobFailure, run_extraction
 from zeroref.index import IndexBuilder, SymbolIndex, UnitProblem
 from zeroref.model import FileKind, FileRole
@@ -35,11 +36,19 @@ def worker_count(requested: int) -> int:
 def run_analysis(config: WorkspaceConfig, *, workers: int) -> AnalysisRun:
     sources = discover_sources(config)
     builder = IndexBuilder(sources, config)
+    failures: list[JobFailure] = []
     for outcome in run_extraction(sources.jobs, workers=workers):
         if isinstance(outcome, JobFailure):
+            failures.append(outcome)
             builder.add_problem(_problem(outcome))
         else:
             builder.add(outcome)
+    if failures and len(failures) == len(sources.jobs):
+        # With nothing parsed there are no findings, which must not pass for clean code.
+        first = failures[0]
+        raise ParseSetupError(
+            f"no translation unit could be parsed; {first.job.main_file}: {first.reason}"
+        )
     index = builder.build(scan_text_mentions(sources, builder.inactive_ranges()))
     return AnalysisRun(
         result=analyze(index, AnalysisPolicy.from_config(config)),
@@ -64,10 +73,15 @@ def _problem(failure: JobFailure) -> UnitProblem:
 
 
 def _unknown_keep_rules(index: SymbolIndex, sources: SourceSet) -> Iterator[UnknownKeepRule]:
+    seen: set[str] = set()
     for source in sources.files:
         if source.kind not in _MARKED_KINDS or source.role not in _MARKED_ROLES:
             continue
         path = os.path.normcase(os.path.realpath(source.path))
+        # A file shared by several projects is listed once for each of them.
+        if path in seen:
+            continue
+        seen.add(path)
         for line, marker in sorted(index.keep_markers(path).items()):
             for rule in marker.unknown_rules:
                 yield UnknownKeepRule(path, line, rule)
