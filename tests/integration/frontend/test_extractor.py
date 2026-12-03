@@ -249,6 +249,24 @@ def test_extern_declaration_is_not_a_definition_nor_a_reference(tmp_path: Path) 
     assert references(facts, "shared") == []
 
 
+@pytest.mark.parametrize(
+    "source",
+    [
+        "int counter;",
+        "static int counter;",
+        "extern int counter;\nint counter;",
+        "int counter;\nint counter;",
+        "void f(void) { static int counter; }",
+    ],
+)
+def test_a_variable_without_an_initializer_is_a_definition(tmp_path: Path, source: str) -> None:
+    facts = extract_source(tmp_path, source)
+
+    definitions = [item.is_definition for item in facts.symbols if item.name == "counter"]
+
+    assert definitions[-1] is True
+
+
 def test_own_initializer_is_not_a_reference(tmp_path: Path) -> None:
     facts = extract_source(tmp_path, "int counter = 5;\nint total = sizeof(total);\n")
 

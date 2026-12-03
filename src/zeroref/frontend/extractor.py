@@ -48,6 +48,7 @@ from zeroref.model import (
 
 _RECORDS = (CursorKind.STRUCT_DECL, CursorKind.UNION_DECL, CursorKind.ENUM_DECL)
 _MEMBER_RECORD_PARENTS = frozenset({CursorKind.STRUCT_DECL, CursorKind.UNION_DECL})
+_VARIABLES = frozenset({SymbolKind.GLOBAL, SymbolKind.STATIC})
 _OBJECTS = frozenset(
     {
         SymbolKind.MEMBER,
@@ -442,8 +443,7 @@ class _Extractor:
         span = self._span(cursor)
         symbol_id = self._symbol_id(cursor)
         name = str(cursor.spelling)
-        # clang does not count macro definitions as definitions.
-        is_definition = kind is SymbolKind.MACRO or bool(cursor.is_definition())
+        is_definition = bool(cursor.is_definition()) or _defines_without_saying(cursor, kind)
         self._symbols.setdefault(
             (symbol_id, span.start.path, span.start.offset),
             SymbolDecl(
@@ -629,6 +629,18 @@ def _span_at(path: str, source: bytes, start: int, end: int) -> SourceSpan:
 
 def _skip(node: _Node, path: list[_Node]) -> bool:
     return False
+
+
+def _defines_without_saying(cursor: Cursor, kind: SymbolKind) -> bool:
+    """True for definitions that clang does not count as such.
+
+    A macro definition defines the macro. A variable without ``extern`` and
+    without an initializer, such as ``int counter;``, is a tentative
+    definition, which C turns into a zero-initialized definition.
+    """
+    if kind is SymbolKind.MACRO:
+        return True
+    return kind in _VARIABLES and cursor.storage_class != StorageClass.EXTERN
 
 
 def _normalized(path: str) -> str:
