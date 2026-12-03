@@ -247,6 +247,15 @@ def test_projectspec_projects_and_cores(blinky: dict[str, ImportedProject], ccs:
     assert [item.core for item in blinky["blinky_cm"].configurations] == [Core.CM]
 
 
+def test_generic_cortex_m4_device_builds_for_the_cm_core(ccs: Path) -> None:
+    spec = ccs / "examples/blinky/CCS/blinky.projectspec"
+    edit(spec, 'device="Cortex M.TMS320F28388D"', 'device="Generic CortexM4 Device"')
+
+    projects = {project.name: project for project in import_ccs_projects(spec)}
+
+    assert [item.core for item in projects["blinky_cm"].configurations] == [Core.CM]
+
+
 def test_projectspec_sources_are_the_listed_files(blinky: dict[str, ImportedProject]) -> None:
     assert blinky["blinky_cpu1"].sources == (
         "../../device/device.h",

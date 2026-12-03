@@ -45,7 +45,8 @@ _COMPILER_OPTION = re.compile(r"\.compilerID\.([A-Z0-9_]+)$")
 _INCLUDE_PATH_OPTION = "INCLUDE_PATH"
 _DEFINE_OPTION = "DEFINE"
 _TOOLCHAIN_CORES = {".C2000_": Core.C28X, ".TMS470_": Core.CM}
-_CM_DEVICE_PREFIX = "Cortex M"
+# Device names such as "Cortex M.TMS320F28388D" and "Generic CortexM4 Device".
+_CM_DEVICE = re.compile(r"\bCortex\s?M", re.IGNORECASE)
 # Compiler options that change the macros the TI compilers predefine.
 _ARCHITECTURE_OPTIONS = frozenset(
     {
@@ -524,7 +525,7 @@ def _spec_configuration(
         include_dirs.append(_SYSCONFIG_INCLUDE)
     return ImportedConfiguration(
         name=name,
-        core=Core.CM if project.get("device", "").startswith(_CM_DEVICE_PREFIX) else Core.C28X,
+        core=Core.CM if _CM_DEVICE.search(project.get("device", "")) else Core.C28X,
         include_dirs=_unique(include_dirs),
         defines=_unique(_translated(defines, context, name, is_path=False)),
         compiler_options=_with_abi(options, project.get("outputFormat", "")),
