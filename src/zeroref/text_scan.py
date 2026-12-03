@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
 
+from zeroref.c_text import blank
 from zeroref.discovery import SourceSet
 from zeroref.model import FileKind, FileRole, SourcePos, SourceSpan
 
@@ -55,10 +56,6 @@ _C_KINDS = frozenset({FileKind.C_SOURCE, FileKind.HEADER, FileKind.CLA_SOURCE})
 _TEXT_KINDS = {FileKind.ASM: MentionKind.ASM, FileKind.LINKER_CMD: MentionKind.LINKER_CMD}
 
 _NEWLINE = b"\n"
-_BLANK = b" "
-_C_HIDDEN = re.compile(
-    rb"/\*.*?\*/|/\*.*|//[^\n]*|\"(?:\\.|[^\"\\\n])*\"|'(?:\\.|[^'\\\n])*'", re.DOTALL
-)
 # In TI assembly ";" starts a comment anywhere and "*" in the first column.
 _ASM_HIDDEN = re.compile(rb";[^\n]*|^\*[^\n]*|\"[^\"\n]*\"", re.MULTILINE)
 _LINKER_HIDDEN = re.compile(rb"/\*.*?\*/|/\*.*|//[^\n]*|\"[^\"\n]*\"", re.DOTALL)
@@ -118,14 +115,14 @@ def _add(by_name: dict[str, list[Mention]], name: str, mention: Mention) -> None
 
 def _text_mentions(path: str, kind: MentionKind) -> Iterator[Mention]:
     hidden = _ASM_HIDDEN if kind is MentionKind.ASM else _LINKER_HIDDEN
-    code = _blanked(Path(path).read_bytes(), hidden)
+    code = blank(Path(path).read_bytes(), hidden)
     lines = _LineIndex(code)
     for match in _TEXT_NAME.finditer(code):
         yield Mention(_name(match.group()), kind, lines.position(path, match.start()))
 
 
 def _c_mentions(path: str, inactive: Sequence[SourceSpan]) -> Iterator[Mention]:
-    code = _blanked(Path(path).read_bytes(), _C_HIDDEN)
+    code = blank(Path(path).read_bytes())
     lines = _LineIndex(code)
     ranges = _merged(inactive)
     conditions: list[tuple[int, int]] = []
@@ -172,11 +169,6 @@ def _pragma_mentions(path: str, lines: _LineIndex, directive: re.Match[bytes]) -
         lines.position(path, offset),
         pragma=_name(target.group(1)),
     )
-
-
-def _blanked(raw: bytes, hidden: re.Pattern[bytes]) -> bytes:
-    """``raw`` with what ``hidden`` matches turned into spaces, keeping every offset."""
-    return hidden.sub(lambda match: re.sub(rb"[^\n]", _BLANK, match.group()), raw)
 
 
 def _merged(spans: Sequence[SourceSpan]) -> list[tuple[int, int]]:

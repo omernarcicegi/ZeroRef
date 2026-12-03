@@ -10,16 +10,12 @@ import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
+from zeroref.c_text import COMMENT_OR_STRING, COMMENT_START
 from zeroref.globs import Glob
 from zeroref.model import RuleId, SymbolDecl
 
 _NEWLINE = b"\n"
 _RULE_SEPARATOR = ","
-# String literals are matched too, only so that a marker inside one is skipped.
-_COMMENT_OR_STRING = re.compile(
-    rb"/\*.*?\*/|/\*.*|//[^\n]*|\"(?:\\.|[^\"\\\n])*\"|'(?:\\.|[^'\\\n])*'", re.DOTALL
-)
-_COMMENT_START = b"/"
 _MARKER = re.compile(rb"zeroref:keep(?:\(([^)\n]*)\)|(?![\w(-]))")
 _RULES = {rule.value: rule for rule in RuleId}
 
@@ -37,8 +33,9 @@ class KeepMarker:
 def find_keep_markers(raw: bytes) -> dict[int, KeepMarker]:
     """The keep markers in the comments of a C file, by the 1-based line where the comment ends."""
     markers: dict[int, KeepMarker] = {}
-    for token in _COMMENT_OR_STRING.finditer(raw):
-        if not token.group().startswith(_COMMENT_START):
+    # String literals are matched too, only so that a marker inside one is skipped.
+    for token in COMMENT_OR_STRING.finditer(raw):
+        if not token.group().startswith(COMMENT_START):
             continue
         line_start = raw.rfind(_NEWLINE, 0, token.start()) + 1
         line_end = raw.find(_NEWLINE, token.end())
