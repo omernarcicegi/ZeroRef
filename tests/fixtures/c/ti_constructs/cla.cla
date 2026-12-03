@@ -1,0 +1,16 @@
+/* Constructs that only the CLA compiler accepts. */
+#include <stdint.h>
+
+typedef uint16_t uint8_t;
+
+_Static_assert(__builtin_types_compatible_p(int16_t, short), "int16_t mirrors the TI runtime");
+_Static_assert(__builtin_types_compatible_p(int32_t, long), "int32_t mirrors the TI runtime");
+
+extern __cregister volatile unsigned int MSTF;
+
+__attribute__((interrupt)) void Cla1Task1(void)
+{
+    __mdebugstop();
+    float larger = __mmaxf32(1.0f, 2.0f);
+    (void)larger;
+}
