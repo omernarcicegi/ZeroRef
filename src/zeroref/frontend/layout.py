@@ -10,6 +10,7 @@ from dataclasses import dataclass
 
 from clang.cindex import Cursor, CursorKind, Type, TypeKind
 
+from zeroref.c_text import blank
 from zeroref.frontend.access import Frame, is_array, kind_of
 from zeroref.model import LayoutReason
 
@@ -76,7 +77,9 @@ def record_of(value_type: Type) -> Cursor | None:
 
 def cast_signals(cast: Cursor) -> list[tuple[LayoutReason, Cursor]]:
     """Records that an explicit cast reads as other bytes, or turns into a number."""
-    *_, operand = cast.get_children()
+    operand = _operand(cast)
+    if operand is None:  # error recovery can leave an expression without operands
+        return []
     target, source = cast.type.get_canonical(), operand.type.get_canonical()
     target_record, source_record = _pointee_record(target), _pointee_record(source)
     if source_record is not None and target.kind in _INTEGERS:
@@ -141,7 +144,7 @@ def is_section_attribute(attribute: Cursor) -> bool:
 
 
 def placement_pragmas(source: bytes) -> Iterator[Placement]:
-    for match in _PLACEMENT_PRAGMA.finditer(source):
+    for match in _PLACEMENT_PRAGMA.finditer(blank(source)):
         yield Placement(match.group(1).decode("ascii"), match.start(), match.end())
 
 
@@ -186,11 +189,16 @@ def _sizes_object_of(record: Cursor, path: Sequence[Frame]) -> bool:
 
 def _points_to(argument: Cursor, record: Cursor) -> bool:
     """True if ``argument``, before conversions to ``void *``, addresses a ``record``."""
-    current = argument
-    while True:
+    current: Cursor | None = argument
+    while current is not None:
         value_type = current.type.get_canonical()
         if _same(_pointee_record(value_type), record) or _same(record_of(value_type), record):
             return True
-        if kind_of(current) not in _CONVERSIONS:
-            return False
-        *_, current = current.get_children()
+        current = _operand(current) if kind_of(current) in _CONVERSIONS else None
+    return False
+
+
+def _operand(expression: Cursor) -> Cursor | None:
+    """The last child of a cast or conversion, which is the value it converts."""
+    children = list(expression.get_children())
+    return children[-1] if children else None

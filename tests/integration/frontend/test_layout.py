@@ -117,6 +117,7 @@ def test_other_expressions_naming_a_type_are_not_offsetof(tmp_path: Path) -> Non
         ('#pragma DATA_SECTION(s, "ramgs0")', {("S", LayoutReason.SECTION)}),
         ("#pragma LOCATION(arr, 0x8000)", {("T", LayoutReason.SECTION)}),
         ('#if 0\n#pragma DATA_SECTION(s, "ramgs0")\n#endif', set()),
+        ('/*\n#pragma DATA_SECTION(s, "ramgs0")\n*/', set()),
         ('#pragma DATA_SECTION(scalar, "ramgs0")', set()),
         ('#pragma DATA_SECTION(elsewhere, "ramgs0")', set()),
         ('#pragma DATA_SECTION(start, "ramgs0")', set()),
