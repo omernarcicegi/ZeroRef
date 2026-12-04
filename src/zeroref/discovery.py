@@ -175,7 +175,7 @@ def _candidate_paths(project: ProjectConfig) -> dict[Path, Path]:
     if relative:
         found.extend(
             path
-            for path in _walk(project.root, None, skip_build_output)
+            for path in walk_files(project.root, None, skip_build_output)
             if _matches_any(relative, path.relative_to(project.root).as_posix())
         )
     for pattern in project.sources:
@@ -183,7 +183,7 @@ def _candidate_paths(project: ProjectConfig) -> dict[Path, Path]:
             found.extend(_absolute_matches(pattern, skip_build_output))
     for configuration in project.configurations:
         sysconfig_output = project.root / configuration.name / _SYSCONFIG_DIRECTORY
-        found.extend(_walk(sysconfig_output, None, lambda _directory: False))
+        found.extend(walk_files(sysconfig_output, None, lambda _directory: False))
     candidates: dict[Path, Path] = {}
     for path in found:
         candidates.setdefault(path.resolve(), path)
@@ -200,12 +200,12 @@ def _absolute_matches(pattern: str, skip: DirectoryFilter) -> Iterator[Path]:
     glob = compile_glob(pattern)
     rest_segments = rest.split("/")
     max_depth = None if _DOUBLE_STAR in rest_segments else len(rest_segments) - 1
-    for path in _walk(base, max_depth, skip):
+    for path in walk_files(base, max_depth, skip):
         if glob.matches(path.as_posix()):
             yield path
 
 
-def _walk(directory: Path, max_depth: int | None, skip: DirectoryFilter) -> Iterator[Path]:
+def walk_files(directory: Path, max_depth: int | None, skip: DirectoryFilter) -> Iterator[Path]:
     """Yield files below ``directory`` in sorted order.
 
     Hidden directories are skipped. Directory links are followed, but every
