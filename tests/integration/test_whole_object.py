@@ -90,6 +90,9 @@ HIDDEN_READS = {
     "operand of inline assembly": (
         'P g;\nint main(void) { g.x = 1; __asm__ volatile("" : : "r"(&g)); return 0; }\n'
     ),
+    "function declared without a prototype": (
+        "P g;\nextern void sink();\nint main(void) { g.x = 1; sink(&g); return 0; }\n"
+    ),
     "pointer returned by a call": (
         "P g;\nstatic P *current(void) { return &g; }\n"
         "int main(void) { g.x = 1; hal_send(current()); return 0; }\n"
@@ -108,6 +111,10 @@ SEEN_USES = {
     ),
     "value to a function with a body": (
         "P g;\nstatic void take(P p) { (void)p; }\nint main(void) { g.x = 1; take(g); return 0; }\n"
+    ),
+    "function with a body declared without a prototype": (
+        "P g;\nvoid fill();\nvoid fill(P *p) { p->y = 0; }\n"
+        "int main(void) { g.x = 1; fill(&g); return g.y; }\n"
     ),
     "copy into another object": ("P a, b;\nint main(void) { a.x = 1; b = a; return b.y; }\n"),
     "destination of a memory set": (

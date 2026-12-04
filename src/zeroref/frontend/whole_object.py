@@ -46,7 +46,7 @@ def call_arguments(call: Cursor, path: Sequence[Frame]) -> list[HandedOut]:
     is_direct = referenced is not None and kind_of(referenced) == CursorKind.FUNCTION_DECL
     callee = referenced if is_direct else None
     fixed = len(list(callee.get_arguments())) if callee is not None else 0
-    variadic = callee is not None and callee.type.is_function_variadic()
+    variadic = callee is not None and _is_variadic(callee)
     handed: list[HandedOut] = []
     for number, argument in enumerate(children[_FIRST_ARGUMENT:]):
         record = reached_record(_before_conversions(argument).type)
@@ -88,6 +88,13 @@ def asm_operands(statement: Cursor) -> list[Cursor]:
         if kind_of(cursor) in _OBJECT_EXPRESSIONS
     )
     return [record for record in records if record is not None]
+
+
+def _is_variadic(function: Cursor) -> bool:
+    # A function declared without a prototype takes any arguments, but its
+    # definition names each one, so its body shows how they are used.
+    function_type = function.type.get_canonical()
+    return function_type.kind == TypeKind.FUNCTIONPROTO and function_type.is_function_variadic()
 
 
 def _before_conversions(expression: Cursor) -> Cursor:
