@@ -126,6 +126,8 @@ def _uncertainty(
         found.append(Uncertainty.INACTIVE_MENTION)
     if any(SymbolAttribute.MACRO_GENERATED in item.attributes for item in declarations):
         found.append(Uncertainty.MACRO_GENERATED)
+    if symbol.record_id is not None and index.is_read_out_of_sight(symbol.record_id):
+        found.append(Uncertainty.WHOLE_OBJECT_USE)
     if index.degraded:
         found.append(Uncertainty.DEGRADED)
     return tuple(found)

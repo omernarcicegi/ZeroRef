@@ -83,7 +83,7 @@ def test_members_of_layout_sensitive_records_need_manual_review(tmp_path: Path) 
         "layout-sensitive(union)]",
         "layout-sensitive(bitfield)]",
         "layout-sensitive(section)]",
-        "layout-sensitive(pointer-cast)]",
+        "layout-sensitive(pointer-cast), whole-object-use]",
     ]
 
 

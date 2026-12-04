@@ -66,6 +66,7 @@ class _MergedFacts:
     references: Mapping[str, tuple[Reference, ...]]
     positional_inits: Mapping[str, tuple[PositionalInit, ...]]
     layout_reasons: Mapping[str, frozenset[LayoutReason]]
+    read_out_of_sight: frozenset[str]
     mentions: MentionIndex
     problems: tuple[UnitProblem, ...]
 
@@ -82,6 +83,7 @@ class SymbolIndex:
         self._references = facts.references
         self._positional_inits = facts.positional_inits
         self._layout_reasons = facts.layout_reasons
+        self._read_out_of_sight = facts.read_out_of_sight
         self._mentions = facts.mentions
         self._problems = facts.problems
         self._sources = sources
@@ -105,6 +107,10 @@ class SymbolIndex:
     def layout_reasons(self, record_id: str) -> frozenset[LayoutReason]:
         """Why removing a member of the record could break code that relies on its layout."""
         return self._layout_reasons.get(record_id, frozenset())
+
+    def is_read_out_of_sight(self, record_id: str) -> bool:
+        """True if the record goes whole where reads of its members cannot be seen."""
+        return record_id in self._read_out_of_sight
 
     def mentions(
         self, name: str, kinds: Collection[MentionKind] = frozenset(MentionKind)
@@ -143,6 +149,8 @@ class IndexBuilder:
         self._references: dict[str, dict[_ReferenceKey, Reference]] = {}
         self._positional_inits: dict[str, dict[_PlaceKey, PositionalInit]] = {}
         self._signals: dict[str, set[LayoutReason]] = {}
+        # The functions each record is handed to; None for no analyzed body.
+        self._handed_to: dict[str, set[str | None]] = {}
         self._inactive: dict[str, set[SourceSpan]] = {}
         self._problems: list[UnitProblem] = []
 
@@ -155,6 +163,8 @@ class IndexBuilder:
             self._add_positional_init(init)
         for signal in facts.layout_signals:
             self._signals.setdefault(signal.record_id, set()).add(signal.reason)
+        for use in facts.whole_object_uses:
+            self._handed_to.setdefault(use.record_id, set()).add(use.callee_id)
         for span in facts.inactive_ranges:
             self._inactive.setdefault(span.start.path, set()).add(span)
         if facts.diagnostics:
@@ -177,6 +187,9 @@ class IndexBuilder:
             symbol_id: tuple(found[place] for place in sorted(found))
             for symbol_id, found in self._declarations.items()
         }
+        layout_reasons = _LayoutReasons(declarations, self._signals, mentions).collect(
+            self._layout_sensitive
+        )
         facts = _MergedFacts(
             declarations=declarations,
             references={
@@ -187,9 +200,8 @@ class IndexBuilder:
                 member_id: tuple(found[key] for key in sorted(found))
                 for member_id, found in self._positional_inits.items()
             },
-            layout_reasons=_LayoutReasons(declarations, self._signals, mentions).collect(
-                self._layout_sensitive
-            ),
+            layout_reasons=layout_reasons,
+            read_out_of_sight=self._read_out_of_sight(declarations, layout_reasons),
             mentions=mentions,
             problems=tuple(
                 sorted(
@@ -199,6 +211,28 @@ class IndexBuilder:
             ),
         )
         return SymbolIndex(facts, self._sources)
+
+    def _read_out_of_sight(
+        self,
+        declarations: Mapping[str, tuple[SymbolDecl, ...]],
+        layout_reasons: Mapping[str, frozenset[LayoutReason]],
+    ) -> frozenset[str]:
+        def is_analyzed(callee_id: str | None) -> bool:
+            found = declarations.get(callee_id, ()) if callee_id is not None else ()
+            return any(item.is_definition for item in found)
+
+        handed_out = {
+            record_id
+            for record_id, callees in self._handed_to.items()
+            if not all(is_analyzed(callee_id) for callee_id in callees)
+        }
+        # Assembly that names an instance can read its members at their offsets.
+        in_assembly = {
+            record_id
+            for record_id, reasons in layout_reasons.items()
+            if LayoutReason.ASM_MENTION in reasons
+        }
+        return frozenset(handed_out | in_assembly)
 
     def _add_declaration(self, symbol: SymbolDecl) -> None:
         found = self._declarations.setdefault(symbol.symbol_id, {})
