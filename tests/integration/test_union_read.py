@@ -74,6 +74,11 @@ READ_THROUGH_ANOTHER_MEMBER = {
         "Parts::hi",
         "Deep d;\nint main(void) { d.wrapped.parts.hi = 1; return (int)d.word; }\n",
     ),
+    "another member read only in a build that is not configured": (
+        "Flags::bit::a",
+        "Flags f;\nint main(void)\n{\n    f.bit.a = 1;\n#ifdef USE_RAW\n    return f.all;\n"
+        "#endif\n    return 0;\n}\n",
+    ),
     "a read nested in the other member": (
         "Split::word",
         "Split s;\nint main(void) { s.word = 1; return s.parts.lo; }\n",
@@ -117,6 +122,11 @@ NOT_READ_THROUGH_ANOTHER_MEMBER = {
         "Flags::bit::a",
         "Flags f;\nint main(void) { f.bit.a = 1; f.all = 0; return 0; }\n",
     ),
+    "a variable named like another member in a build not configured": (
+        "Flags::bit::a",
+        "Flags f;\nint main(void)\n{\n    f.bit.a = 1;\n#ifdef USE_RAW\n    int all = 0;\n"
+        "    return all;\n#endif\n    return 0;\n}\n",
+    ),
     "a member beside the union in a struct": (
         "Device::id",
         "Device d;\nint main(void) { d.id = 1; return d.flags.all; }\n",
@@ -139,6 +149,14 @@ def test_member_not_read_through_another_member_stays_certain(
     rule, confidence, _ = outcome(tmp_path, body)[member]
 
     assert (rule, confidence) == (RuleId.WRITE_ONLY_MEMBER, Confidence.CERTAIN)
+
+
+def test_members_of_an_anonymous_struct_in_a_union_count_as_overlapping(tmp_path: Path) -> None:
+    # Which members share the anonymous struct is not known, so each counts as
+    # an alternative of its own: an extra manual check, never a hidden read.
+    body = "Halves h;\nint main(void) { h.lo = 1; return h.hi; }\n"
+
+    assert outcome(tmp_path, body)["Halves::lo"][1] is Confidence.UNCERTAIN
 
 
 def test_unused_member_stays_certain_when_another_member_is_read(tmp_path: Path) -> None:

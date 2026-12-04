@@ -110,8 +110,12 @@ def _is_use(index: SymbolIndex, reference: Reference) -> bool:
     return index.role_of(reference.span.start.path) not in _REPORTED_ROLES
 
 
-def _is_read(index: SymbolIndex, symbol_id: str) -> bool:
-    return any(item.access not in WRITES for item in index.references(symbol_id))
+def _may_be_read(index: SymbolIndex, member_id: str) -> bool:
+    if any(item.access not in WRITES for item in index.references(member_id)):
+        return True
+    # Code that the preprocessor skipped, as in a build not configured, may read it.
+    name = index.declarations(member_id)[0].name
+    return any(item.member_access for item in index.mentions(name, _INACTIVE))
 
 
 def _named_in_text(index: SymbolIndex, name: str) -> bool:
@@ -136,7 +140,7 @@ def _uncertainty(
     # What is written may be read through a member of another union alternative.
     # A member that is never named stays surely unused whatever its storage holds.
     if rule is RuleId.WRITE_ONLY_MEMBER and any(
-        _is_read(index, other) for other in index.storage_shared_with(symbol.symbol_id)
+        _may_be_read(index, other) for other in index.storage_shared_with(symbol.symbol_id)
     ):
         found.append(Uncertainty.READ_THROUGH_UNION)
     if index.degraded:

@@ -354,6 +354,9 @@ def _storage_sharers(
     union as an anonymous member. Members of an anonymous struct inside the
     union count as alternatives of their own, since which of them share that
     struct is not known here; that only makes more findings uncertain.
+
+    Members are tracked per record type, like their reads, so the sharers of
+    a struct held in a union hold wherever that struct is used.
     """
     members: dict[str, list[SymbolDecl]] = {}
     for found in declarations.values():
