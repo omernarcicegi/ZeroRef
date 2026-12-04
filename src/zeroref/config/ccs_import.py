@@ -15,7 +15,7 @@ import re
 import shlex
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from pathlib import Path, PurePosixPath
+from pathlib import Path, PurePath, PurePosixPath
 from urllib.parse import unquote, urlsplit
 from xml.etree.ElementTree import Element, ParseError
 
@@ -143,6 +143,11 @@ class ImportedProject:
             if name in self.variables:
                 pending.extend(_PLAIN_REFERENCE.findall(self.variables[name]))
         return used
+
+
+def is_ccs_project_file(path: PurePath) -> bool:
+    """True for the files ``import_ccs_projects`` reads a project from."""
+    return path.name == _CPROJECT_FILE or path.suffix.lower() == _PROJECTSPEC_SUFFIX
 
 
 def import_ccs_projects(path: Path) -> tuple[ImportedProject, ...]:
