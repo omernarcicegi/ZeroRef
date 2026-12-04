@@ -1,0 +1,7 @@
+#include "shared.h"
+
+__interrupt void Cla1Task1(void)
+{
+    gClaOut = gClaIn * 2.0f;
+    gClaScratch = 1.0f;
+}
