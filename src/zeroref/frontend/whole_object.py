@@ -94,7 +94,9 @@ def _is_variadic(function: Cursor) -> bool:
     # A function declared without a prototype takes any arguments, but its
     # definition names each one, so its body shows how they are used.
     function_type = function.type.get_canonical()
-    return function_type.kind == TypeKind.FUNCTIONPROTO and function_type.is_function_variadic()
+    if function_type.kind != TypeKind.FUNCTIONPROTO:
+        return False
+    return bool(function_type.is_function_variadic())
 
 
 def _before_conversions(expression: Cursor) -> Cursor:
