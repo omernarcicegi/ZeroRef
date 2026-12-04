@@ -1,0 +1,184 @@
+# ZeroRef Kurulum ve Deneme Rehberi
+
+## ZeroRef nedir
+
+ZeroRef, TI C2000 projelerindeki C kodunda hiç kullanılmayan veya yazılıp hiç okunmayan değişkenleri ve struct üyelerini bulup raporlayan bir komut satırı aracıdır. Kodu değiştirmez ve hiçbir şey silmez; yalnızca rapor üretir.
+
+Bulduğu altı durum:
+
+| Kural | Anlamı |
+| --- | --- |
+| unused-global | Global değişken hiç kullanılmıyor |
+| write-only-global | Global değişkene yazılıyor ama hiç okunmuyor |
+| unused-static | Static değişken hiç kullanılmıyor |
+| write-only-static | Static değişkene yazılıyor ama hiç okunmuyor |
+| unused-member | Struct üyesi hiç kullanılmıyor |
+| write-only-member | Struct üyesine yazılıyor ama hiç okunmuyor |
+
+CCS projesinin ayarlarını (include yolları, define'lar, build configuration'lar, C28x/CLA/CM çekirdeği) kendisi okur. Analiz için derleyiciye ihtiyaç duymaz.
+
+## Gerekenler
+
+Bilgisayarda olması gerekenler:
+
+- Windows 10 veya 11 ve PowerShell (Windows'ta hazır gelir)
+- Kurulum sırasında internet erişimi (GitHub ve PyPI). Analiz sırasında internet gerekmez.
+- Denenecek proje için Code Composer Studio (CCS) ve C2000Ware. Bunlar ZeroRef için değil, projenin kendisi için gerekir; büyük ihtimalle zaten kuruludur.
+
+Kurmanız gerekmeyenler: Python, Git, TI derleyicisi, LLVM/Clang, Visual Studio. ZeroRef ihtiyaç duyduğu her şeyi kurulumda kendisi getirir.
+
+## Kurulum
+
+Kurulum yaklaşık 5 dakika sürer. Bütün komutlar PowerShell'de çalıştırılır; açmak için Başlat menüsüne "PowerShell" yazın.
+
+**Adım 1: uv'yi kurun.** uv, ZeroRef'i ve ihtiyaç duyduğu Python'u indirip kuran küçük bir araçtır. Yalnızca kurulumda ve güncellemede kullanılır.
+
+```powershell
+powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
+```
+
+**Adım 2: PowerShell penceresini kapatıp yeniden açın.** Yeni komutlar ancak bundan sonra tanınır.
+
+**Adım 3: ZeroRef'i kurun.**
+
+```powershell
+uv tool install https://github.com/omernarcicegi/ZeroRef/archive/refs/heads/main.zip
+```
+
+**Adım 4: Kurulumu kontrol edin.**
+
+```powershell
+zeroref --version
+```
+
+Çıktı `zeroref 0.0.0` olmalıdır; henüz sürüm yayımlanmadığı için numara böyle. "zeroref tanınmıyor" hatası alırsanız `uv tool update-shell` komutunu çalıştırıp PowerShell'i yeniden açın.
+
+**Adım 5: Küçük bir deneme yapın.** Aşağıdaki komutlar, kullanılmayan bir değişken içeren tek dosyalık bir proje oluşturup analiz eder:
+
+```powershell
+mkdir $HOME\zr-deneme; cd $HOME\zr-deneme
+Set-Content -Path main.c -Value "int unusedGlobal;`nint main(void) { return 0; }" -Encoding ascii
+zeroref init
+zeroref analyze --lang tr
+```
+
+Beklenen çıktı:
+
+```text
+main.c:1:5: warning: 'unusedGlobal' global değişkeni hiç kullanılmıyor [unused-global]
+
+bulgular: 1 (otomatik: 1, elle: 0, belirsiz: 0)
+```
+
+Bu çıktıyı görüyorsanız kurulum tamamdır.
+
+## Kendi CCS projesinde çalıştırma
+
+**Adım 1: Projeyi CCS'te derleyin.** Kullandığınız her build configuration'ı (örneğin CPU1_RAM ve CPU1_FLASH) en az bir kez derleyin. SysConfig, `board.h` gibi dosyaları derleme sırasında her configuration'ın klasöründeki `syscfg` alt klasörüne üretir ve ZeroRef bu dosyaları oradan okur. ZeroRef bütün configuration'ları analiz eder; derlenmemiş bir configuration eksik dosyalar yüzünden kısıtlı (degraded) kalır.
+
+**Adım 2: Ayar dosyasını oluşturun.** PowerShell'de projenin `.cproject` dosyasının bulunduğu klasöre geçin:
+
+```powershell
+cd C:\yol\workspace\projem
+zeroref init --from-ccs .
+```
+
+Bu komut CCS ayarlarını okuyup aynı klasöre `zeroref.toml` dosyasını yazar. Ekrana gelen `warning:` satırlarını not alın; ne anlama geldikleri "Sorun çıkarsa" bölümündedir.
+
+**Adım 3: Analizi çalıştırın.**
+
+```powershell
+zeroref analyze --lang tr
+```
+
+Her bulgu, derleyici uyarısı biçiminde tek bir satırdır. Son satır özettir: `bulgular: N (otomatik: …, elle: …, belirsiz: …)`.
+
+**Adım 4: İsterseniz HTML rapor üretin.**
+
+```powershell
+zeroref analyze --format html --lang tr --output rapor.html
+start rapor.html
+```
+
+HTML rapor, her bulgunun yanında ilgili kaynak kod satırlarını da gösterir. Bu nedenle kurum dışına gönderilmemelidir.
+
+**Çift çekirdekli projeler** (CPU1, CPU2, CM): Projelerin ortak üst klasörüne geçin ve hepsini tek komutta verin: `zeroref init --from-ccs cpu1_projesi cpu2_projesi cm_projesi`.
+
+## Raporu okuma
+
+Her bulgu, satırın sonundaki etiketlere göre üç gruptan birine girer:
+
+| Özetteki ad | Satırdaki etiket | Anlamı |
+| --- | --- | --- |
+| otomatik | etiket yok | Bulgu kesin; kaldırılması güvenli türden |
+| elle | `[manual: <neden>]` | Bulgu kesin ama kaldırmadan önce bakılmalı; nedeni etikette yazar |
+| belirsiz | `[uncertain]` | Araç emin değil, kaynaktan kontrol edilmeli. Belirsiz bulgular özetteki "elle" sayısına da dahildir. |
+
+**Kısıtlı analiz uyarısı:** Çıktıda `analiz KISITLI (DEGRADED)` satırı varsa bazı dosyalar tam ayrıştırılamamıştır ve bütün bulgular belirsiz sayılır. Nedeni neredeyse her zaman eksik bir header'dır. Çözümü "Sorun çıkarsa" bölümündedir.
+
+**Bilerek tutulan değişkenler:** Debugger'ın Expressions penceresinde izlenen ya da başka bir nedenle bilerek bırakılan bir değişken, kodda okunmadığı için doğru olarak raporlanır. Bunu susturmak için bildirimin satırına yorum ekleyin:
+
+```c
+uint16_t debugCounter;  // zeroref:keep
+uint16_t lastFault;     // zeroref:keep(write-only-global)
+```
+
+İlki satırı bütün kurallardan korur, ikincisi yalnızca adı verilen kuraldan. Yorum tek başına bir satırdaysa altındaki satırı korur.
+
+**Çıkış kodu:** Bulgu olduğunda `zeroref analyze` 1 çıkış koduyla biter. Bu bir çökme değildir; komutu otomatik derleme hatlarında (CI) kullanmak içindir.
+
+## Sorun çıkarsa
+
+Ekranda görülen mesaja göre yapılacaklar:
+
+| Mesaj | Ne yapılmalı |
+| --- | --- |
+| `SysConfig output not found for <configuration>; build the project in CCS once ...` | O configuration'ı CCS'te derleyip `zeroref analyze` komutunu yeniden çalıştırın. Hiç kullanılmayan bir configuration ise `zeroref.toml` içindeki bloğunu silebilirsiniz. |
+| `the project uses CCS products (...); include paths and symbols they add were not imported` veya `${COM_TI_..._INCLUDE_PATH} is set by a CCS product and was not imported` | Bilgi amaçlıdır: CCS ürünlerinin (C2000Ware, SysConfig) eklediği include yolları otomatik aktarılamıyor. Analiz bir header bulamazsa bir alt satıra bakın. |
+| `error: 'driverlib.h' file not found` ve `analiz KISITLI (DEGRADED)` | Eksik header. Dosyayı C2000Ware klasöründe arayın (örneğin Windows Gezgini ile `C:\ti\c2000` içinde). Bulunduğu klasörü `zeroref.toml` içinde **her** `[[projects.configurations]]` bloğunun `include_dirs` listesine ekleyin (örnek aşağıda). |
+| `variable <AD> points to <yol>, which does not exist on this computer` | `zeroref.toml` başındaki `[variables]` bölümünde o değişkenin değerini bu bilgisayardaki doğru klasörle değiştirin. |
+| `unresolved variables in zeroref.toml (define them in [variables] or in the environment)` | Listede adı geçen değişkeni `[variables]` bölümüne ekleyin, örneğin `AD = "C:/ti/c2000/C2000Ware_5_04_00_00"`. |
+| `zeroref` komutu tanınmıyor | `uv tool update-shell` komutunu çalıştırıp PowerShell'i yeniden açın. |
+
+**Eksik header klasörünü ekleme örneği.** `init`'in yazdığı satırlar kalır; yeni klasör listenin sonuna eklenir. Aynı ekleme her configuration bloğunda yapılır:
+
+```toml
+[[projects.configurations]]
+name = "CPU1_FLASH"
+core = "c28x"
+include_dirs = [
+    "${PROJECT_ROOT}",
+    "C:/ti/c2000/C2000Ware_5_04_00_00/driverlib/f2838x/driverlib",
+]
+```
+
+Yollarda ters bölü (`\`) yerine düz bölü (`/`) kullanın; ters bölü bu dosya biçiminde özel bir karakterdir ve dosyayı bozar. C2000Ware sürümü ve cihaz klasörü (f2838x, f28004x, f2837xd vb.) kendi kurulumunuza göre olmalıdır. Ekledikten sonra `zeroref analyze` komutunu yeniden çalıştırın; DEGRADED uyarısı kaybolmalıdır.
+
+**uv kurulamıyorsa** (örneğin kurum izin vermiyorsa): python.org'dan Python 3.11 veya üstünü kurun. Kurulumda "Add python.exe to PATH" kutusunu işaretleyin. Sonra:
+
+```powershell
+py -m venv C:\zeroref
+C:\zeroref\Scripts\pip install https://github.com/omernarcicegi/ZeroRef/archive/refs/heads/main.zip
+C:\zeroref\Scripts\zeroref --version
+```
+
+Bu yolla kurulan ZeroRef `C:\zeroref\Scripts\zeroref` tam yoluyla çalıştırılır; kısa `zeroref` komutu için bu klasör PATH'e eklenmelidir.
+
+**Bilgisayarın internet erişimi yoksa:** Haber verin; internetli bir bilgisayarda bütün bağımlılıkları içeren çevrimdışı bir kurulum paketi hazırlanabilir.
+
+**Güncelleme:** Yeni düzeltmeleri almak için:
+
+```powershell
+uv tool install --force --reinstall --refresh https://github.com/omernarcicegi/ZeroRef/archive/refs/heads/main.zip
+```
+
+## Geri bildirim
+
+Kod paylaşmanız gerekmez. Şunları göndermeniz yeterlidir:
+
+- `zeroref init` sırasında çıkan `warning:` satırları
+- `zeroref analyze` çıktısındaki `file not found` satırlarında geçen header adları
+- Çıktının son satırı (`bulgular: …`)
+- Yanlış olduğunu düşündüğünüz bir bulgu varsa kural adı ve kısa nedeni (örneğin "bu değişken kesme rutininde okunuyor"). Değişken adını paylaşmak sakıncalıysa kural ve neden yeterlidir.
+
+HTML rapor kaynak kod satırları, `zeroref.toml` ise proje klasörleri ve define'lar içerir. Bu iki dosyayı kurum dışına göndermeyin.
