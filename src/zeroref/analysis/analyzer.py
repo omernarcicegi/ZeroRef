@@ -18,6 +18,7 @@ from zeroref.model import (
     Reference,
     RiskKind,
     RiskTag,
+    RuleId,
     SourceSpan,
     SymbolAttribute,
     SymbolDecl,
@@ -78,7 +79,7 @@ def _finding(index: SymbolIndex, policy: AnalysisPolicy, symbol: SymbolDecl) -> 
         markers = index.keep_markers(declaration.span.start.path)
         if is_kept(declaration, rule, markers, policy.keep_names):
             return None
-    uncertainty = _uncertainty(index, symbol, declarations)
+    uncertainty = _uncertainty(index, symbol, declarations, rule)
     risks = _risks(index, symbol, declarations)
     manual_reasons = tuple(str(item) for item in (*risks, *uncertainty))
     return Finding(
@@ -109,6 +110,10 @@ def _is_use(index: SymbolIndex, reference: Reference) -> bool:
     return index.role_of(reference.span.start.path) not in _REPORTED_ROLES
 
 
+def _is_read(index: SymbolIndex, symbol_id: str) -> bool:
+    return any(item.access not in WRITES for item in index.references(symbol_id))
+
+
 def _named_in_text(index: SymbolIndex, name: str) -> bool:
     if index.mentions(name, _TEXT_USES):
         return True
@@ -116,7 +121,7 @@ def _named_in_text(index: SymbolIndex, name: str) -> bool:
 
 
 def _uncertainty(
-    index: SymbolIndex, symbol: SymbolDecl, declarations: tuple[SymbolDecl, ...]
+    index: SymbolIndex, symbol: SymbolDecl, declarations: tuple[SymbolDecl, ...], rule: RuleId
 ) -> tuple[Uncertainty, ...]:
     found: list[Uncertainty] = []
     inactive = index.mentions(symbol.name, _INACTIVE)
@@ -128,6 +133,12 @@ def _uncertainty(
         found.append(Uncertainty.MACRO_GENERATED)
     if symbol.record_id is not None and index.is_read_out_of_sight(symbol.record_id):
         found.append(Uncertainty.WHOLE_OBJECT_USE)
+    # What is written may be read through a member of another union alternative.
+    # A member that is never named stays surely unused whatever its storage holds.
+    if rule is RuleId.WRITE_ONLY_MEMBER and any(
+        _is_read(index, other) for other in index.storage_shared_with(symbol.symbol_id)
+    ):
+        found.append(Uncertainty.READ_THROUGH_UNION)
     if index.degraded:
         found.append(Uncertainty.DEGRADED)
     return tuple(found)

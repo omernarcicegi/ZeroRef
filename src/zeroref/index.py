@@ -67,6 +67,7 @@ class _MergedFacts:
     positional_inits: Mapping[str, tuple[PositionalInit, ...]]
     layout_reasons: Mapping[str, frozenset[LayoutReason]]
     read_out_of_sight: frozenset[str]
+    storage_sharers: Mapping[str, frozenset[str]]
     mentions: MentionIndex
     problems: tuple[UnitProblem, ...]
 
@@ -84,6 +85,7 @@ class SymbolIndex:
         self._positional_inits = facts.positional_inits
         self._layout_reasons = facts.layout_reasons
         self._read_out_of_sight = facts.read_out_of_sight
+        self._storage_sharers = facts.storage_sharers
         self._mentions = facts.mentions
         self._problems = facts.problems
         self._sources = sources
@@ -111,6 +113,10 @@ class SymbolIndex:
     def is_read_out_of_sight(self, record_id: str) -> bool:
         """True if the record goes whole where reads of its members cannot be seen."""
         return record_id in self._read_out_of_sight
+
+    def storage_shared_with(self, member_id: str) -> frozenset[str]:
+        """Members of the other alternatives of every union that holds the member."""
+        return self._storage_sharers.get(member_id, frozenset())
 
     def mentions(
         self, name: str, kinds: Collection[MentionKind] = frozenset(MentionKind)
@@ -202,6 +208,7 @@ class IndexBuilder:
             },
             layout_reasons=layout_reasons,
             read_out_of_sight=self._read_out_of_sight(declarations, layout_reasons),
+            storage_sharers=_storage_sharers(declarations),
             mentions=mentions,
             problems=tuple(
                 sorted(
@@ -335,6 +342,54 @@ class _LayoutReasons:
                     if not outer_reasons <= reasons:
                         reasons |= outer_reasons
                         changed = True
+
+
+def _storage_sharers(
+    declarations: Mapping[str, tuple[SymbolDecl, ...]],
+) -> dict[str, frozenset[str]]:
+    """For each member inside a union, the members of the other alternatives.
+
+    A member marked as a union member shares the storage of its record with
+    the other such members: the record is the union itself, or it holds the
+    union as an anonymous member. Members of an anonymous struct inside the
+    union count as alternatives of their own, since which of them share that
+    struct is not known here; that only makes more findings uncertain.
+    """
+    members: dict[str, list[SymbolDecl]] = {}
+    for found in declarations.values():
+        symbol = _representative(found)
+        if symbol.kind is SymbolKind.MEMBER and symbol.record_id is not None:
+            members.setdefault(symbol.record_id, []).append(symbol)
+
+    def under(member: SymbolDecl) -> set[str]:
+        """The member and every member of the records it holds by value."""
+        found = {member.symbol_id}
+        seen: set[str] = set()
+        pending = [member.type_record_id]
+        while pending:
+            record_id = pending.pop()
+            if record_id is None or record_id in seen:
+                continue
+            seen.add(record_id)
+            for inner in members.get(record_id, ()):
+                found.add(inner.symbol_id)
+                pending.append(inner.type_record_id)
+        return found
+
+    sharers: dict[str, set[str]] = {}
+    for record_members in members.values():
+        alternatives = [
+            under(item)
+            for item in record_members
+            if SymbolAttribute.UNION_MEMBER in item.attributes
+        ]
+        for position, alternative in enumerate(alternatives):
+            others = set().union(
+                *(other for index, other in enumerate(alternatives) if index != position)
+            )
+            for member_id in alternative:
+                sharers.setdefault(member_id, set()).update(others)
+    return {member_id: frozenset(found) for member_id, found in sharers.items()}
 
 
 def _representative(declarations: tuple[SymbolDecl, ...]) -> SymbolDecl:
