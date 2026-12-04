@@ -187,8 +187,11 @@ def test_init_points_out_ccs_projects_in_the_source_tree(
     assert "warning: bms: found CCS project files (.cproject)" in capsys.readouterr().err
 
 
-def test_init_core_cannot_be_combined_with_ccs_projects(workspace: Path) -> None:
+def test_init_core_cannot_be_combined_with_ccs_projects(
+    workspace: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     with pytest.raises(SystemExit) as raised:
         main(["init", "--from-ccs", "cm_app", "--core", "cm"])
 
     assert raised.value.code == ExitCode.ERROR
+    assert "--core: not allowed with argument --from-ccs" in capsys.readouterr().err
