@@ -84,7 +84,11 @@ def cast_signals(cast: Cursor) -> list[tuple[LayoutReason, Cursor]]:
     target_record, source_record = _pointee_record(target), _pointee_record(source)
     if source_record is not None and target.kind in _INTEGERS:
         return [(LayoutReason.ADDRESS_TO_INT, source_record)]
-    if _same(target_record, source_record) or _is_void_pointer(target) or _is_void_pointer(source):
+    if (
+        same_cursor(target_record, source_record)
+        or _is_void_pointer(target)
+        or _is_void_pointer(source)
+    ):
         return []
     records = (record for record in (target_record, source_record) if record is not None)
     return [(LayoutReason.POINTER_CAST, record) for record in records]
@@ -148,7 +152,7 @@ def placement_pragmas(source: bytes) -> Iterator[Placement]:
         yield Placement(match.group(1).decode("ascii"), match.start(), match.end())
 
 
-def _same(first: Cursor | None, second: Cursor | None) -> bool:
+def same_cursor(first: Cursor | None, second: Cursor | None) -> bool:
     # Cursor equality asks libclang, which cannot compare with None.
     if first is None or second is None:
         return first is second
@@ -192,7 +196,9 @@ def _points_to(argument: Cursor, record: Cursor) -> bool:
     current: Cursor | None = argument
     while current is not None:
         value_type = current.type.get_canonical()
-        if _same(_pointee_record(value_type), record) or _same(record_of(value_type), record):
+        if same_cursor(_pointee_record(value_type), record) or same_cursor(
+            record_of(value_type), record
+        ):
             return True
         current = _operand(current) if kind_of(current) in _CONVERSIONS else None
     return False
