@@ -31,7 +31,12 @@ from zeroref.frontend.layout import (
     sizeof_record,
 )
 from zeroref.frontend.ti_compat import INCLUDE_DIR, ISR_ANNOTATION
-from zeroref.frontend.whole_object import asm_operands, call_arguments, lost_type
+from zeroref.frontend.whole_object import (
+    asm_operands,
+    call_arguments,
+    lost_type,
+    records_reached_from,
+)
 from zeroref.model import (
     AccessKind,
     DiagnosticSeverity,
@@ -388,13 +393,13 @@ class _Extractor:
         return True
 
     def _conversion(self, node: _Node, path: list[_Node]) -> None:
-        record = lost_type(node.cursor, path)
+        record = lost_type(node.cursor, path, self._is_library)
         if record is not None:
             self._add_whole_object_use(record, None, self._span(node.cursor))
 
     def _call(self, node: _Node, path: list[_Node]) -> bool:
         span = self._span(node.cursor)
-        for handed in call_arguments(node.cursor, path):
+        for handed in call_arguments(node.cursor, path, self._is_library):
             self._add_whole_object_use(handed.record, handed.callee, span)
         return True
 
@@ -432,14 +437,20 @@ class _Extractor:
     def _add_whole_object_use(
         self, record: Cursor, callee: Cursor | None, span: SourceSpan
     ) -> None:
-        if not self._in_project(record):
-            return
-        record_id = self._symbol_id(record)
         # A function from a packaged header has no body that ZeroRef analyzes.
         seen = callee is not None and self._in_project(callee)
         callee_id = self._symbol_id(callee) if seen else None
-        key = (record_id, callee_id, span.start.path, span.start.offset)
-        self._whole_object_uses.setdefault(key, WholeObjectUse(record_id, span, callee_id))
+        # Whoever gets a record can read every record it holds or points to.
+        for reached in records_reached_from(record):
+            if not self._in_project(reached):
+                continue
+            record_id = self._symbol_id(reached)
+            key = (record_id, callee_id, span.start.path, span.start.offset)
+            self._whole_object_uses.setdefault(key, WholeObjectUse(record_id, span, callee_id))
+
+    def _is_library(self, function: Cursor) -> bool:
+        """True for a C library function, declared in a packaged header and defined nowhere here."""
+        return not self._in_project(function) and function.get_definition() is None
 
     def _add_placement_signals(self, inactive_ranges: tuple[SourceSpan, ...]) -> None:
         """Signal the records of variables that TI pragmas place in memory."""

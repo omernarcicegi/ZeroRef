@@ -14,9 +14,14 @@ from zeroref.pipeline import run_analysis
 
 HEADER = """\
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 typedef struct { int x; int y; } P;
 typedef struct { P inner; int z; } Outer;
+typedef struct { P *current; } Context;
+typedef struct { struct { P *slot; }; int count; } Holder;
+typedef struct Node { struct Node *next; P *item; } Node;
+extern void hal_init(Context *context);
 extern void hal_send(const P *p);
 extern void hal_send_outer(const Outer *o);
 extern void hal_send_value(P p);
@@ -93,6 +98,34 @@ HIDDEN_READS = {
     "function declared without a prototype": (
         "P g;\nextern void sink();\nint main(void) { g.x = 1; sink(&g); return 0; }\n"
     ),
+    "record a record that leaves points to": (
+        "P g; Context context;\n"
+        "int main(void) { g.x = 1; context.current = &g; hal_init(&context); return 0; }\n"
+    ),
+    "named by inline assembly text": (
+        'P g;\nint main(void) { g.x = 1; __asm(" MOVL XAR4,#_g"); return 0; }\n'
+    ),
+    "variadic definition behind a declaration without a prototype": (
+        "P g;\nvoid trace();\nvoid trace(int level, ...) { (void)level; }\n"
+        "int main(void) { g.x = 1; trace(1, &g); return 0; }\n"
+    ),
+    "destination of a project function named like a library one": (
+        "P g; uint16_t in[4];\n"
+        "void *memcpy(void *d, const void *s, size_t n) { (void)s; (void)n; return d; }\n"
+        "int main(void) { memcpy(&g, in, sizeof g); g.x = 1; return 0; }\n"
+    ),
+    "record an anonymous member of a leaving record points to": (
+        "P g; Holder holder;\nextern void hal_hold(Holder *h);\n"
+        "int main(void) { g.x = 1; holder.slot = &g; hal_hold(&holder); return holder.count; }\n"
+    ),
+    "record a list that leaves points to": (
+        "P g; Node head;\nextern void hal_walk(Node *n);\n"
+        "int main(void) { g.x = 1; head.next = &head; head.item = &g; hal_walk(&head);"
+        " return 0; }\n"
+    ),
+    "void pointer to a function pointer": (
+        "P g;\nvoid (*sink)(const void *item);\nint main(void) { g.x = 1; sink(&g); return 0; }\n"
+    ),
     "pointer returned by a call": (
         "P g;\nstatic P *current(void) { return &g; }\n"
         "int main(void) { g.x = 1; hal_send(current()); return 0; }\n"
@@ -126,6 +159,9 @@ SEEN_USES = {
     "destination of a memory copy": (
         "P g; uint16_t in[4];\nint main(void) { memcpy(&g, in, sizeof g); g.x = 1; return 0; }\n"
     ),
+    "pointer compared with a void pointer": (
+        "P g;\nstatic const void *last;\nint main(void) { g.x = 1; return &g == last; }\n"
+    ),
     "pointer tested against null": (
         "P g;\nstatic int valid(const P *p) { return p != 0; }\n"
         "int main(void) { g.x = 1; return valid(&g); }\n"
@@ -152,5 +188,14 @@ def test_the_reason_is_named(tmp_path: Path) -> None:
 
 def test_record_only_named_in_sizeof_stays_certain(tmp_path: Path) -> None:
     body = "P g;\nint main(void) { g.x = 1; return (int)sizeof(hal_send(&g), g); }\n"
+
+    assert outcome(tmp_path, body)["P::x"][1] is Confidence.CERTAIN
+
+
+def test_member_of_a_freed_record_stays_certain(tmp_path: Path) -> None:
+    body = (
+        "static P *slot;\n"
+        "int main(void) { slot = malloc(sizeof *slot); slot->x = 1; free(slot); return 0; }\n"
+    )
 
     assert outcome(tmp_path, body)["P::x"][1] is Confidence.CERTAIN

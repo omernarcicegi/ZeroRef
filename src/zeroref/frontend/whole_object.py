@@ -7,7 +7,7 @@ through a function pointer or a variadic argument, in inline assembly, or
 behind a pointer that no longer has the record's type.
 """
 
-from collections.abc import Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 
 from clang.cindex import Cursor, CursorKind, Type, TypeKind
@@ -17,8 +17,9 @@ from zeroref.frontend.layout import record_of, same_cursor
 
 _PASS_THROUGH = frozenset({CursorKind.UNEXPOSED_EXPR, CursorKind.PAREN_EXPR})
 _OBJECT_EXPRESSIONS = frozenset({CursorKind.DECL_REF_EXPR, CursorKind.MEMBER_REF_EXPR})
-# Library calls whose first argument is only written.
-_WRITE_DESTINATION_CALLS = frozenset({"memset", "memcpy", "memmove"})
+_RECORDS = frozenset({CursorKind.STRUCT_DECL, CursorKind.UNION_DECL})
+# Library calls that never read what their first argument points to.
+_FIRST_ARGUMENT_NOT_READ = frozenset({"memset", "memcpy", "memmove", "free"})
 _FIRST_ARGUMENT = 1  # child 0 of a call is the function it calls
 
 
@@ -26,6 +27,10 @@ _FIRST_ARGUMENT = 1  # child 0 of a call is the function it calls
 class HandedOut:
     record: Cursor
     callee: Cursor | None  # the function it goes to, if its body could show the reads
+
+
+# Tells a function of the C library, whose body is never analyzed, from a project one.
+IsLibrary = Callable[[Cursor], bool]
 
 
 def reached_record(value_type: Type) -> Cursor | None:
@@ -37,7 +42,21 @@ def reached_record(value_type: Type) -> Cursor | None:
     return record_of(value_type)
 
 
-def call_arguments(call: Cursor, path: Sequence[Frame]) -> list[HandedOut]:
+def records_reached_from(record: Cursor) -> list[Cursor]:
+    """``record`` and every record its members hold, hold arrays of or point to."""
+    found: dict[str, Cursor] = {}
+    pending = [record]
+    while pending:
+        current = pending.pop()
+        key = str(current.get_usr())
+        if key in found:
+            continue
+        found[key] = current
+        pending.extend(_member_records(current.get_definition() or current))
+    return list(found.values())
+
+
+def call_arguments(call: Cursor, path: Sequence[Frame], is_library: IsLibrary) -> list[HandedOut]:
     """Records that the call at the end of ``path`` hands to its callee."""
     if _in_sizeof(path):
         return []
@@ -52,14 +71,14 @@ def call_arguments(call: Cursor, path: Sequence[Frame]) -> list[HandedOut]:
         record = reached_record(_before_conversions(argument).type)
         if record is None:
             continue
-        if number == 0 and callee is not None and callee.spelling in _WRITE_DESTINATION_CALLS:
+        if number == 0 and callee is not None and _never_reads_first(callee, is_library):
             continue
         unseen = callee is None or (variadic and number >= fixed)
         handed.append(HandedOut(record, None if unseen else callee))
     return handed
 
 
-def lost_type(conversion: Cursor, path: Sequence[Frame]) -> Cursor | None:
+def lost_type(conversion: Cursor, path: Sequence[Frame], is_library: IsLibrary) -> Cursor | None:
     """The record whose pointer the conversion at the end of ``path`` turns into another type."""
     target = conversion.type.get_canonical()
     is_explicit = kind_of(conversion) == CursorKind.CSTYLE_CAST_EXPR
@@ -75,7 +94,7 @@ def lost_type(conversion: Cursor, path: Sequence[Frame]) -> Cursor | None:
     record = reached_record(source)
     if record is None or same_cursor(reached_record(target), record):
         return None
-    if _in_sizeof(path) or _is_write_destination(path):
+    if _in_sizeof(path) or _is_unread_first_argument(path, is_library):
         return None
     return record
 
@@ -90,10 +109,23 @@ def asm_operands(statement: Cursor) -> list[Cursor]:
     return [record for record in records if record is not None]
 
 
+def _member_records(record: Cursor) -> Iterator[Cursor]:
+    for child in record.get_children():
+        kind = kind_of(child)
+        if kind in _RECORDS:  # a record defined inside, such as an anonymous member
+            yield child
+        elif kind == CursorKind.FIELD_DECL and (inner := reached_record(child.type)) is not None:
+            yield inner
+
+
+def _never_reads_first(callee: Cursor, is_library: IsLibrary) -> bool:
+    return callee.spelling in _FIRST_ARGUMENT_NOT_READ and is_library(callee)
+
+
 def _is_variadic(function: Cursor) -> bool:
-    # A function declared without a prototype takes any arguments, but its
-    # definition names each one, so its body shows how they are used.
-    function_type = function.type.get_canonical()
+    # A function declared without a prototype takes any arguments; its
+    # definition, when this unit has it, tells whether it is variadic.
+    function_type = (function.get_definition() or function).type.get_canonical()
     if function_type.kind != TypeKind.FUNCTIONPROTO:
         return False
     return bool(function_type.is_function_variadic())
@@ -114,8 +146,8 @@ def _in_sizeof(path: Sequence[Frame]) -> bool:
     return any(frame.kind == CursorKind.CXX_UNARY_EXPR for frame in path[:-1])
 
 
-def _is_write_destination(path: Sequence[Frame]) -> bool:
-    """True if the end of ``path`` is the first argument of a call that only writes it."""
+def _is_unread_first_argument(path: Sequence[Frame], is_library: IsLibrary) -> bool:
+    """True if the end of ``path`` is the first argument of a call that never reads it."""
     position = len(path) - 1
     while position > 0 and path[position - 1].kind in _PASS_THROUGH:
         position -= 1
@@ -125,4 +157,6 @@ def _is_write_destination(path: Sequence[Frame]) -> bool:
     if call.kind != CursorKind.CALL_EXPR:
         return False
     callee = call.cursor.referenced
-    return callee is not None and callee.spelling in _WRITE_DESTINATION_CALLS
+    if callee is None or kind_of(callee) != CursorKind.FUNCTION_DECL:
+        return False
+    return _never_reads_first(callee, is_library)

@@ -39,11 +39,15 @@ class CallThroughUnknown:
         return [cast(Cursor, callee), cast(Cursor, argument)]
 
 
+def never(function: Cursor) -> bool:
+    return False
+
+
 def test_conversion_without_an_operand_loses_no_record() -> None:
     conversion = Childless(CursorKind.CSTYLE_CAST_EXPR, PointerType())
 
-    assert lost_type(cast(Cursor, conversion), []) is None
+    assert lost_type(cast(Cursor, conversion), [], is_library=never) is None
 
 
 def test_argument_without_an_operand_hands_out_no_record() -> None:
-    assert call_arguments(cast(Cursor, CallThroughUnknown()), []) == []
+    assert call_arguments(cast(Cursor, CallThroughUnknown()), [], is_library=never) == []
