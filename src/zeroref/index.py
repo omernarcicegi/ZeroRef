@@ -9,7 +9,6 @@ import dataclasses
 from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TypeVar
 
 from zeroref.config.schema import WorkspaceConfig
 from zeroref.discovery import SourceSet
@@ -47,7 +46,6 @@ _ASM = frozenset({MentionKind.ASM})
 _NAMED_FOR_LAYOUT = _LINKED_OBJECTS | {SymbolKind.TYPEDEF}
 
 _ReferenceKey = tuple[str, int, AccessKind]
-_Spread = TypeVar("_Spread")
 _PlaceKey = tuple[str, int, int]
 
 
@@ -189,7 +187,9 @@ class IndexBuilder:
             symbol_id: tuple(found[place] for place in sorted(found))
             for symbol_id, found in self._declarations.items()
         }
-        layout = _LayoutReasons(declarations, self._signals, mentions)
+        layout_reasons = _LayoutReasons(declarations, self._signals, mentions).collect(
+            self._layout_sensitive
+        )
         facts = _MergedFacts(
             declarations=declarations,
             references={
@@ -200,8 +200,8 @@ class IndexBuilder:
                 member_id: tuple(found[key] for key in sorted(found))
                 for member_id, found in self._positional_inits.items()
             },
-            layout_reasons=layout.collect(self._layout_sensitive),
-            read_out_of_sight=self._read_out_of_sight(declarations, layout.contained),
+            layout_reasons=layout_reasons,
+            read_out_of_sight=self._read_out_of_sight(declarations, layout_reasons),
             mentions=mentions,
             problems=tuple(
                 sorted(
@@ -215,20 +215,24 @@ class IndexBuilder:
     def _read_out_of_sight(
         self,
         declarations: Mapping[str, tuple[SymbolDecl, ...]],
-        contained: Mapping[str, set[str]],
+        layout_reasons: Mapping[str, frozenset[LayoutReason]],
     ) -> frozenset[str]:
         def is_analyzed(callee_id: str | None) -> bool:
             found = declarations.get(callee_id, ()) if callee_id is not None else ()
             return any(item.is_definition for item in found)
 
-        marks = {
-            record_id: {True}
+        handed_out = {
+            record_id
             for record_id, callees in self._handed_to.items()
             if not all(is_analyzed(callee_id) for callee_id in callees)
         }
-        # Handing out a record hands out the records it holds.
-        _spread(contained, marks)
-        return frozenset(marks)
+        # Assembly that names an instance can read its members at their offsets.
+        in_assembly = {
+            record_id
+            for record_id, reasons in layout_reasons.items()
+            if LayoutReason.ASM_MENTION in reasons
+        }
+        return frozenset(handed_out | in_assembly)
 
     def _add_declaration(self, symbol: SymbolDecl) -> None:
         found = self._declarations.setdefault(symbol.symbol_id, {})
@@ -290,9 +294,7 @@ class _LayoutReasons:
         for record_id, names in self._names.items():
             if any(pattern.matches(name) for pattern in patterns for name in names):
                 self._add(record_id, LayoutReason.CONFIGURED)
-        # The layout of a record includes the layout of the records it holds,
-        # so their members are as sensitive as its own.
-        _spread(self._contained, self._reasons)
+        self._spread_to_contained_records()
         return {record_id: frozenset(reasons) for record_id, reasons in self._reasons.items()}
 
     def _add_declaration(self, symbol: SymbolDecl) -> None:
@@ -315,29 +317,24 @@ class _LayoutReasons:
         if symbol.kind in _LINKED_OBJECTS and self._mentions.mentions(symbol.name, _ASM):
             self._add(type_record_id, LayoutReason.ASM_MENTION)
 
-    @property
-    def contained(self) -> Mapping[str, set[str]]:
-        """The records that each record holds by value, once ``collect`` has run."""
-        return self._contained
-
     def _add(self, record_id: str, reason: LayoutReason) -> None:
         self._reasons.setdefault(record_id, set()).add(reason)
 
-
-def _spread(contained: Mapping[str, set[str]], values: dict[str, set[_Spread]]) -> None:
-    """Give every record held by value the values of the records holding it."""
-    changed = True
-    while changed:
-        changed = False
-        for outer, inner_records in contained.items():
-            outer_values = values.get(outer)
-            if not outer_values:
-                continue
-            for inner in inner_records:
-                inner_values = values.setdefault(inner, set())
-                if not outer_values <= inner_values:
-                    inner_values |= outer_values
-                    changed = True
+    def _spread_to_contained_records(self) -> None:
+        # The layout of a record includes the layout of the records it holds,
+        # so their members are as sensitive as its own.
+        changed = True
+        while changed:
+            changed = False
+            for outer, inner_records in self._contained.items():
+                outer_reasons = self._reasons.get(outer)
+                if not outer_reasons:
+                    continue
+                for inner in inner_records:
+                    reasons = self._reasons.setdefault(inner, set())
+                    if not outer_reasons <= reasons:
+                        reasons |= outer_reasons
+                        changed = True
 
 
 def _representative(declarations: tuple[SymbolDecl, ...]) -> SymbolDecl:
