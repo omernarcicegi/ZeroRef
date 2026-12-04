@@ -120,6 +120,8 @@ class Uncertainty(StrEnum):
     INACTIVE_MENTION = "inactive-mention"
     DEGRADED = "degraded"
     MACRO_GENERATED = "macro-generated"
+    # The record goes whole where its member reads cannot be seen.
+    WHOLE_OBJECT_USE = "whole-object-use"
 
 
 class RiskKind(StrEnum):
@@ -186,6 +188,17 @@ class LayoutSignal:
 
 
 @dataclass(frozen=True, slots=True)
+class WholeObjectUse:
+    """A record, or a pointer to it, handed where its members may be read unseen."""
+
+    record_id: str
+    span: SourceSpan
+    # The function it is handed to: if its body is analyzed, every member read
+    # there is seen. None when no analyzed body can show the reads.
+    callee_id: str | None
+
+
+@dataclass(frozen=True, slots=True)
 class PositionalInit:
     """An initializer element that sets a member by its position rather than by name."""
 
@@ -214,6 +227,7 @@ class TranslationUnitFacts:
     positional_inits: tuple[PositionalInit, ...]
     inactive_ranges: tuple[SourceSpan, ...]
     diagnostics: tuple[ParseDiagnostic, ...]
+    whole_object_uses: tuple[WholeObjectUse, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

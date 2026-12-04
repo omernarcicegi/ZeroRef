@@ -31,6 +31,7 @@ from zeroref.frontend.layout import (
     sizeof_record,
 )
 from zeroref.frontend.ti_compat import INCLUDE_DIR, ISR_ANNOTATION
+from zeroref.frontend.whole_object import asm_operands, call_arguments, lost_type
 from zeroref.model import (
     AccessKind,
     DiagnosticSeverity,
@@ -45,6 +46,7 @@ from zeroref.model import (
     SymbolDecl,
     SymbolKind,
     TranslationUnitFacts,
+    WholeObjectUse,
 )
 
 _RECORDS = (CursorKind.STRUCT_DECL, CursorKind.UNION_DECL, CursorKind.ENUM_DECL)
@@ -159,6 +161,7 @@ class _Extractor:
         self._references: dict[tuple[str, AccessKind, str, int], _PendingReference] = {}
         self._positional_inits: dict[tuple[str, str, int, int], _PendingPositionalInit] = {}
         self._layout_signals: dict[tuple[str, LayoutReason, str, int], LayoutSignal] = {}
+        self._whole_object_uses: dict[tuple[str, str | None, str, int], WholeObjectUse] = {}
         # Records of the file-scope variables, by name, for placement pragmas.
         self._placeable: dict[str, list[Cursor]] = {}
         self._macro_extents: dict[str, list[tuple[int, int]]] = {}
@@ -175,6 +178,8 @@ class _Extractor:
             CursorKind.INIT_LIST_EXPR: self._initializer_list,
             CursorKind.CSTYLE_CAST_EXPR: self._cast,
             CursorKind.CXX_UNARY_EXPR: self._size,
+            CursorKind.CALL_EXPR: self._call,
+            CursorKind.ASM_STMT: self._asm,
             CursorKind.UNEXPOSED_EXPR: self._unexposed_expression,
             **dict.fromkeys(_RECORDS, visit_record),
             CursorKind.FIELD_DECL: self._field,
@@ -199,6 +204,7 @@ class _Extractor:
             positional_inits=self._finished_positional_inits(),
             inactive_ranges=inactive_ranges,
             diagnostics=self._diagnostics(),
+            whole_object_uses=tuple(self._whole_object_uses.values()),
         )
 
     def _walk(self) -> None:
@@ -375,8 +381,27 @@ class _Extractor:
         return True
 
     def _cast(self, node: _Node, path: list[_Node]) -> bool:
+        span = self._span(node.cursor)
         for reason, record in cast_signals(node.cursor):
-            self._add_signal(record, reason, self._span(node.cursor))
+            self._add_signal(record, reason, span)
+        self._conversion(node, path)
+        return True
+
+    def _conversion(self, node: _Node, path: list[_Node]) -> None:
+        record = lost_type(node.cursor, path)
+        if record is not None:
+            self._add_whole_object_use(record, None, self._span(node.cursor))
+
+    def _call(self, node: _Node, path: list[_Node]) -> bool:
+        span = self._span(node.cursor)
+        for handed in call_arguments(node.cursor, path):
+            self._add_whole_object_use(handed.record, handed.callee, span)
+        return True
+
+    def _asm(self, node: _Node, path: list[_Node]) -> bool:
+        span = self._span(node.cursor)
+        for record in asm_operands(node.cursor):
+            self._add_whole_object_use(record, None, span)
         return True
 
     def _size(self, node: _Node, path: list[_Node]) -> bool:
@@ -388,6 +413,7 @@ class _Extractor:
     def _unexposed_expression(self, node: _Node, path: list[_Node]) -> bool:
         offsetof = offsetof_parts(node.cursor)
         if offsetof is None:
+            self._conversion(node, path)
             return True
         for member in offsetof.members:
             self._reference(member, path, AccessKind.ADDRESS)
@@ -402,6 +428,18 @@ class _Extractor:
         record_id = self._symbol_id(record)
         key = (record_id, reason, span.start.path, span.start.offset)
         self._layout_signals.setdefault(key, LayoutSignal(record_id, reason, span))
+
+    def _add_whole_object_use(
+        self, record: Cursor, callee: Cursor | None, span: SourceSpan
+    ) -> None:
+        if not self._in_project(record):
+            return
+        record_id = self._symbol_id(record)
+        # A function from a packaged header has no body that ZeroRef analyzes.
+        seen = callee is not None and self._in_project(callee)
+        callee_id = self._symbol_id(callee) if seen else None
+        key = (record_id, callee_id, span.start.path, span.start.offset)
+        self._whole_object_uses.setdefault(key, WholeObjectUse(record_id, span, callee_id))
 
     def _add_placement_signals(self, inactive_ranges: tuple[SourceSpan, ...]) -> None:
         """Signal the records of variables that TI pragmas place in memory."""
