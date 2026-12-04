@@ -7,7 +7,8 @@
 
 #define NUM_CELLS 4U
 #define PACK_SOC(pack) ((pack)->soc)
-/* Never expanded, so the member it names stays unused. */
+/* Never expanded, so the member it names stays unused. The macro itself is
+   dead code: label it once ZeroRef has a rule for macros. */
 #define PACK_HEATER(pack) ((pack)->heaterOn)
 
 typedef struct
@@ -84,6 +85,8 @@ void Cell_update(uint16_t index, float voltage, float temperature);
 void Cell_balance(uint16_t index);
 float Cell_maxVoltage(void);
 void Pack_update(void);
+uint16_t Pack_adcScale(uint16_t index);
+uint16_t Pack_sleepTimeout(void);
 void Comm_send(void);
 void Comm_receive(uint16_t length);
 void Diag_log(uint16_t code, uint32_t tick);

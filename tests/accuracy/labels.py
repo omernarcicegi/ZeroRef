@@ -9,7 +9,10 @@ the finding is expected to be so:
     int a, b;          /* zr-expect: unused-global(a); write-only-global(b) manual */
 
 A declaration without one is expected to have no finding, so a false
-positive fails the comparison as surely as a missed finding.
+positive fails the comparison as surely as a missed finding. Only the rules
+that ZeroRef implements can be labeled: a rule added later needs labels for
+what it rightly finds in the fixtures, or those findings count as false
+positives.
 """
 
 import os
@@ -27,6 +30,7 @@ _MANUAL = "manual"
 _MODIFIERS = frozenset({_UNCERTAIN, _MANUAL})
 _RULES = {rule.value: rule for rule in RuleId}
 _SOURCE_SUFFIXES = frozenset({".c", ".h", ".cla"})
+_ANY_NAME = "(any name)"
 
 
 class LabelError(ValueError):
@@ -35,12 +39,16 @@ class LabelError(ValueError):
 
 @dataclass(frozen=True, slots=True)
 class Expected:
-    file: str  # relative POSIX path in the fixture
+    file: str  # relative POSIX path in the fixture, spelled as the analysis spells paths
     line: int
     rule: RuleId
     name: str | None
     confidence: Confidence
     fixability: Fixability
+
+    def __str__(self) -> str:
+        name = self.name or _ANY_NAME
+        return f"{self.file}:{self.line}: {self.rule} {name} {self.confidence} {self.fixability}"
 
 
 @dataclass(frozen=True, slots=True)
@@ -73,6 +81,27 @@ class Comparison:
         ]
 
 
+@dataclass(slots=True)
+class RuleCounts:
+    true_positives: int = 0
+    false_positives: int = 0
+    false_negatives: int = 0
+
+    @property
+    def precision(self) -> float:
+        reported = self.true_positives + self.false_positives
+        return self.true_positives / reported if reported else 1.0
+
+    @property
+    def recall(self) -> float:
+        expected = self.true_positives + self.false_negatives
+        return self.true_positives / expected if expected else 1.0
+
+
+# The comparison of each fixture project, filled by the tests and summarized after them.
+RESULTS: dict[str, Comparison] = {}
+
+
 def parse_labels(text: str, file: str) -> list[Expected]:
     expected: list[Expected] = []
     for number, line in enumerate(text.splitlines(), start=1):
@@ -85,23 +114,31 @@ def labels_in(root: Path) -> list[Expected]:
     return [
         item
         for path in sorted(root.rglob("*"))
-        if path.suffix in _SOURCE_SUFFIXES
-        for item in parse_labels(
-            path.read_text(encoding="utf-8"), path.relative_to(root).as_posix()
-        )
+        if path.suffix.lower() in _SOURCE_SUFFIXES
+        for item in parse_labels(path.read_text(encoding="utf-8"), relative_path(str(path), root))
     ]
 
 
 def actual(finding: Finding, root: Path) -> Actual:
     start = finding.symbol.span.start
     return Actual(
-        file=Path(start.path).relative_to(_normalized(root)).as_posix(),
+        file=relative_path(start.path, root),
         line=start.line,
         rule=finding.rule,
         name=finding.symbol.name,
         confidence=finding.confidence,
         fixability=finding.fixability,
     )
+
+
+def relative_path(path: str, root: Path) -> str:
+    """``path`` relative to ``root`` as the analysis spells it, or absolute if outside."""
+    # The analysis case-folds paths where the file system ignores case.
+    spelled = Path(os.path.normcase(os.path.realpath(path)))
+    base = Path(os.path.normcase(os.path.realpath(root)))
+    if not spelled.is_relative_to(base):
+        return spelled.as_posix()
+    return spelled.relative_to(base).as_posix()
 
 
 def compare(expected: Iterable[Expected], found: Iterable[Actual]) -> Comparison:
@@ -116,6 +153,18 @@ def compare(expected: Iterable[Expected], found: Iterable[Actual]) -> Comparison
         result.matched.append((match, item))
     result.missed = pending
     return result
+
+
+def counts_by_rule(comparisons: Iterable[Comparison]) -> dict[RuleId, RuleCounts]:
+    counts: dict[RuleId, RuleCounts] = {}
+    for comparison in comparisons:
+        for expected, _ in comparison.matched:
+            counts.setdefault(expected.rule, RuleCounts()).true_positives += 1
+        for unexpected in comparison.unexpected:
+            counts.setdefault(unexpected.rule, RuleCounts()).false_positives += 1
+        for missed in comparison.missed:
+            counts.setdefault(missed.rule, RuleCounts()).false_negatives += 1
+    return counts
 
 
 def _items(text: str, file: str, line: int) -> Iterator[Expected]:
@@ -150,7 +199,3 @@ def _best_match(pending: list[Expected], item: Actual) -> Expected | None:
     # A label naming the symbol wins over one that names none.
     candidates.sort(key=lambda expected: expected.name is None)
     return candidates[0] if candidates else None
-
-
-def _normalized(root: Path) -> Path:
-    return Path(os.path.normcase(os.path.realpath(root)))

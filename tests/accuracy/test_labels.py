@@ -1,6 +1,19 @@
+import os
+from pathlib import Path
+
 import pytest
 
-from tests.accuracy.labels import Actual, Expected, LabelError, compare, parse_labels
+from tests.accuracy.labels import (
+    Actual,
+    Expected,
+    LabelError,
+    RuleCounts,
+    compare,
+    counts_by_rule,
+    labels_in,
+    parse_labels,
+    relative_path,
+)
 from zeroref.model import Confidence, Fixability, RuleId
 
 CERTAIN_AUTO = (Confidence.CERTAIN, Fixability.AUTO)
@@ -80,3 +93,52 @@ def test_wrong_confidence_or_fixability_is_reported() -> None:
     assert result.wrongly_marked() == [
         "a.c:1: unused-global x certain auto (expected certain manual)"
     ]
+
+
+def test_expected_finding_shows_its_name_and_marks() -> None:
+    assert str(expected(3, RuleId.UNUSED_GLOBAL, "a")) == "a.c:3: unused-global a certain auto"
+
+
+def test_labels_in_files_with_an_upper_case_suffix_are_read(tmp_path: Path) -> None:
+    (tmp_path / "Board.H").write_text("int x; /* zr-expect: unused-global */\n", encoding="utf-8")
+
+    assert [item.rule for item in labels_in(tmp_path)] == [RuleId.UNUSED_GLOBAL]
+
+
+def test_a_path_outside_the_root_stays_absolute(tmp_path: Path) -> None:
+    root = tmp_path / "fixture"
+    root.mkdir()
+
+    spelled = relative_path(str(tmp_path / "toolchain" / "stdint.h"), root)
+
+    assert Path(spelled).is_absolute()
+    assert spelled.endswith("toolchain/stdint.h")
+
+
+def test_counts_give_precision_and_recall_per_rule() -> None:
+    comparison = compare(
+        [expected(1, RuleId.UNUSED_GLOBAL), expected(2, RuleId.UNUSED_GLOBAL)],
+        [found(1, RuleId.UNUSED_GLOBAL), found(3, RuleId.UNUSED_GLOBAL)],
+    )
+
+    counts = counts_by_rule([comparison])[RuleId.UNUSED_GLOBAL]
+
+    assert (counts.precision, counts.recall) == (0.5, 0.5)
+
+
+def test_a_rule_without_findings_or_labels_counts_as_exact() -> None:
+    counts = RuleCounts()
+
+    assert (counts.precision, counts.recall) == (1.0, 1.0)
+
+
+def test_a_label_spells_its_file_as_the_analysis_does(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Where the file system ignores case, as on Windows, finding paths are case-folded.
+    monkeypatch.setattr(os.path, "normcase", str.lower)
+    (tmp_path / "Board.H").write_text("int x; /* zr-expect: unused-global */\n", encoding="utf-8")
+
+    [label] = labels_in(tmp_path)
+
+    assert label.file == "board.h"

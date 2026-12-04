@@ -16,3 +16,8 @@ uint16_t Second_run(void)
     sLocalName = Counter_next(&counter);
     return (uint16_t)(sLocalName + counter.count + globalCount());
 }
+
+int main(void)
+{
+    return First_run() + Second_run();
+}

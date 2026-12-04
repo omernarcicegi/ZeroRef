@@ -53,5 +53,7 @@ static uint16_t sNeverRead;         /* zr-expect: unused-static */
 
 extern uint16_t count;
 uint16_t Counter_next(Counter_t *counter);
+uint16_t First_run(void);
+uint16_t Second_run(void);
 
 #endif

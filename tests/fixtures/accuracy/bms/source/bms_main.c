@@ -27,5 +27,6 @@ int main(void)
     Comm_receive(gBootReason);
     Diag_log(1U, 10U);
     Main_count();
-    return (int)Cell_maxVoltage() + Diag_last() + gRxCount;
+    return (int)Cell_maxVoltage() + Diag_last() + gRxCount + Pack_adcScale(1U)
+        + Pack_sleepTimeout();
 }

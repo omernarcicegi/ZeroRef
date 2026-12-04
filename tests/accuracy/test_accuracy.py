@@ -11,8 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.accuracy.conftest import RESULTS
-from tests.accuracy.labels import actual, compare, labels_in
+from tests.accuracy.labels import RESULTS, actual, compare, labels_in
 from zeroref.config.loader import load_config
 from zeroref.pipeline import run_analysis
 
@@ -31,7 +30,5 @@ def test_findings_match_the_labels(project: str, tmp_path: Path) -> None:
 
     assert run.result.problems == ()
     assert [str(item) for item in comparison.unexpected] == [], "false positives"
-    assert [f"{item.file}:{item.line}: {item.rule}" for item in comparison.missed] == [], (
-        "missed findings"
-    )
+    assert [str(item) for item in comparison.missed] == [], "missed findings"
     assert comparison.wrongly_marked() == []
