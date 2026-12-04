@@ -67,6 +67,18 @@ def test_written_but_never_read_member_is_found(tmp_path: Path) -> None:
     assert not run.result.degraded
 
 
+def test_a_variable_that_is_only_initialized_is_unused(tmp_path: Path) -> None:
+    # Its initializer belongs to its declaration, unlike that of a member,
+    # which writes the member from the declaration of another object.
+    files = {"main.c": "int initialized = 5;\nint main(void) { return 0; }\n"}
+
+    run = run_analysis(workspace(tmp_path, files), workers=1)
+
+    assert [(item.rule, item.symbol.name) for item in run.result.findings] == [
+        (RuleId.UNUSED_GLOBAL, "initialized")
+    ]
+
+
 def test_summary_counts_what_was_analyzed(tmp_path: Path) -> None:
     run = run_analysis(workspace(tmp_path, PHOTO), workers=2)
 
