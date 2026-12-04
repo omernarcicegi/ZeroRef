@@ -13,9 +13,10 @@ from typing import NoReturn
 from zeroref import __version__
 from zeroref.baseline import load_baseline, split_new, write_baseline
 from zeroref.config.ccs_import import import_ccs_projects
-from zeroref.config.ccs_render import render_config_toml
+from zeroref.config.ccs_render import SOURCE_TREE_HEADER, render_config_toml
 from zeroref.config.loader import CONFIG_FILE_NAME, load_config
 from zeroref.config.schema import WorkspaceConfig
+from zeroref.config.source_init import scan_source_tree
 from zeroref.errors import (
     INTERNAL_ERROR_CODE,
     BaselineError,
@@ -25,7 +26,7 @@ from zeroref.errors import (
     ZeroRefError,
 )
 from zeroref.i18n import MessageKey, translate
-from zeroref.model import Finding, Language
+from zeroref.model import Core, Finding, Language
 from zeroref.pipeline import AnalysisRun, run_analysis, worker_count
 from zeroref.report import Report, degraded_line
 from zeroref.report.html import SourceReader, render_html
@@ -61,24 +62,32 @@ def build_parser() -> argparse.ArgumentParser:
     commands = parser.add_subparsers(dest="command", metavar="COMMAND")
     init = commands.add_parser(
         INIT_COMMAND,
-        help="create a configuration from CCS projects",
-        description=f"Create {CONFIG_FILE_NAME} from the settings of CCS projects.",
+        help="create a configuration from CCS projects or the source files",
+        description=f"Create {CONFIG_FILE_NAME} from the settings of CCS projects or, "
+        "without --from-ccs, from the C files of its folder.",
     )
-    init.add_argument(
+    origin = init.add_mutually_exclusive_group()
+    origin.add_argument(
         "--from-ccs",
         dest="ccs_paths",
         nargs="+",
-        required=True,
         type=Path,
         metavar="PATH",
         help="CCS project folder, .cproject, .project or .projectspec file",
+    )
+    origin.add_argument(
+        "--core",
+        type=Core,
+        choices=list(Core),
+        default=Core.C28X,
+        help="processor core of the source files when there is no CCS project (default: c28x)",
     )
     init.add_argument(
         "--output",
         type=Path,
         metavar="FILE",
         help=f"configuration file to write (default: {CONFIG_FILE_NAME} in the current folder); "
-        "its folder must contain every project",
+        "its folder must contain every project and is the folder scanned without --from-ccs",
     )
     init.add_argument("--force", action="store_true", help="overwrite an existing file")
     _add_analyze_parser(commands)
@@ -196,13 +205,17 @@ def run_guarded(command: Callable[[], int], *, debug: bool) -> int:
     return ExitCode.ERROR
 
 
-def init_from_ccs(ccs_paths: Sequence[Path], output: Path | None, *, force: bool) -> int:
-    """Write a configuration for the given CCS projects and report what needs attention."""
-    output = (output or Path(CONFIG_FILE_NAME)).resolve()
-    if output.exists() and not force:
+def init_workspace(args: argparse.Namespace) -> int:
+    """Write a configuration for CCS projects or the source tree and report what needs attention."""
+    output: Path = (args.output or Path(CONFIG_FILE_NAME)).resolve()
+    if output.exists() and not args.force:
         raise ConfigError(f"{output} already exists; use --force to overwrite it")
-    projects = [project for path in ccs_paths for project in import_ccs_projects(path)]
-    text = render_config_toml(projects, output.parent)
+    if args.ccs_paths:
+        projects = [project for path in args.ccs_paths for project in import_ccs_projects(path)]
+        text = render_config_toml(projects, output.parent)
+    else:
+        projects = [scan_source_tree(output.parent, args.core)]
+        text = render_config_toml(projects, output.parent, header=SOURCE_TREE_HEADER)
     for project in projects:
         for warning in project.warnings:
             print(f"warning: {project.name}: {warning}", file=sys.stderr)
@@ -304,7 +317,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     def run_command() -> int:
         if args.command == INIT_COMMAND:
-            return init_from_ccs(args.ccs_paths, args.output, force=args.force)
+            return init_workspace(args)
         if args.command == ANALYZE_COMMAND:
             return analyze_workspace(args)
         if args.command == BASELINE_COMMAND:

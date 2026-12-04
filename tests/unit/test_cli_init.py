@@ -6,6 +6,7 @@ import pytest
 from zeroref.cli import main
 from zeroref.config.loader import load_config
 from zeroref.errors import ExitCode
+from zeroref.model import Core
 
 FIXTURES = Path(__file__).parents[1] / "fixtures" / "ccs"
 
@@ -115,3 +116,79 @@ def test_init_reports_an_unwritable_output(
 
     assert exit_code == ExitCode.ERROR
     assert "cannot write" in capsys.readouterr().err
+
+
+@pytest.fixture
+def plain_tree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A folder of C files that is not a CCS project."""
+    root = tmp_path / "bms"
+    (root / "include").mkdir(parents=True)
+    (root / "include/app.h").write_text("extern int g_count;\n", encoding="utf-8")
+    (root / "main.c").write_text(
+        '#include "app.h"\nint g_count;\nint g_unused;\nint main(void) { return g_count; }\n',
+        encoding="utf-8",
+    )
+    monkeypatch.chdir(root)
+    return root.resolve()
+
+
+def test_init_without_ccs_projects_configures_the_source_tree(
+    plain_tree: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    exit_code = main(["init"])
+
+    config = load_config(plain_tree / "zeroref.toml")
+    configuration = config.projects[0].configurations[0]
+    assert exit_code == ExitCode.OK
+    assert config.projects[0].name == "bms"
+    assert (configuration.core, configuration.include_dirs) == (
+        Core.C28X,
+        (plain_tree / "include",),
+    )
+    assert "with 1 project and 1 build configuration" in capsys.readouterr().out
+
+
+def test_init_takes_the_core_of_the_source_tree(plain_tree: Path) -> None:
+    main(["init", "--core", "cm"])
+
+    assert load_config(plain_tree / "zeroref.toml").projects[0].configurations[0].core is Core.CM
+
+
+def test_init_scans_the_folder_of_the_output(
+    plain_tree: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(plain_tree.parent)
+
+    exit_code = main(["init", "--output", "bms/zeroref.toml"])
+
+    assert exit_code == ExitCode.OK
+    assert load_config(plain_tree / "zeroref.toml").projects[0].root == plain_tree
+
+
+def test_init_rejects_a_folder_without_c_sources(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.chdir(tmp_path)
+
+    exit_code = main(["init"])
+
+    assert exit_code == ExitCode.ERROR
+    assert "no C source" in capsys.readouterr().err
+    assert not (tmp_path / "zeroref.toml").exists()
+
+
+def test_init_points_out_ccs_projects_in_the_source_tree(
+    plain_tree: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (plain_tree / ".cproject").write_text("", encoding="utf-8")
+
+    main(["init"])
+
+    assert "warning: bms: found CCS project files (.cproject)" in capsys.readouterr().err
+
+
+def test_init_core_cannot_be_combined_with_ccs_projects(workspace: Path) -> None:
+    with pytest.raises(SystemExit) as raised:
+        main(["init", "--from-ccs", "cm_app", "--core", "cm"])
+
+    assert raised.value.code == ExitCode.ERROR
