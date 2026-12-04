@@ -215,6 +215,7 @@ def test_symbol_span_starts_at_its_name(tmp_path: Path) -> None:
     [
         ("struct S { unsigned flag : 1; };", "S::flag", {SymbolAttribute.BITFIELD}),
         ("union U { int i; float f; };", "U::f", {SymbolAttribute.UNION_MEMBER}),
+        ("union U { int all; struct { int lo; }; };", "U::lo", {SymbolAttribute.UNION_MEMBER}),
         ("struct S { volatile int v; };", "S::v", {SymbolAttribute.VOLATILE}),
         ("struct S { volatile int v[2]; };", "S::v", {SymbolAttribute.VOLATILE}),
         ("struct __attribute__((packed)) S { int p; };", "S::p", {SymbolAttribute.PACKED}),
