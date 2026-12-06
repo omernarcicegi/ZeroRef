@@ -8,6 +8,12 @@ the finding is expected to be so:
     float resistance;  /* zr-expect: write-only-member */
     int a, b;          /* zr-expect: unused-global(a); write-only-global(b) manual */
 
+A symbol that a parse error keeps from being evaluated is labeled with
+``zr-unevaluated:``, the rule of the finding it would be, optionally its name,
+and the reason:
+
+    Uint16 overVoltage;  /* zr-unevaluated: unused-member invalid-declaration */
+
 A declaration without one is expected to have no finding, so a false
 positive fails the comparison as surely as a missed finding. Only the rules
 that ZeroRef implements can be labeled: a rule added later needs labels for
@@ -21,10 +27,20 @@ from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from zeroref.model import Confidence, Finding, Fixability, RuleId
+from zeroref.model import (
+    Confidence,
+    Finding,
+    Fixability,
+    RuleId,
+    Unevaluated,
+    UnevaluatedReason,
+)
 
 _LABEL = re.compile(r"zr-expect:([^*\n]*)")
 _ITEM = re.compile(r"\s*([a-z-]+)(?:\((\w+)\))?((?:\s+[a-z]+)*)\s*")
+_UNEVALUATED_LABEL = re.compile(r"zr-unevaluated:([^*\n]*)")
+_UNEVALUATED_ITEM = re.compile(r"\s*([a-z-]+)(?:\((\w+)\))?\s+([a-z-]+)\s*")
+_REASONS = {reason.value: reason for reason in UnevaluatedReason}
 _UNCERTAIN = "uncertain"
 _MANUAL = "manual"
 _MODIFIERS = frozenset({_UNCERTAIN, _MANUAL})
@@ -64,6 +80,30 @@ class Actual:
         return (
             f"{self.file}:{self.line}: {self.rule} {self.name} {self.confidence} {self.fixability}"
         )
+
+
+@dataclass(frozen=True, slots=True)
+class ExpectedUnevaluated:
+    file: str
+    line: int
+    rule: RuleId
+    name: str | None
+    reason: UnevaluatedReason
+
+    def __str__(self) -> str:
+        return f"{self.file}:{self.line}: {self.rule} {self.name or _ANY_NAME} {self.reason}"
+
+
+@dataclass(frozen=True, slots=True)
+class ActualUnevaluated:
+    file: str
+    line: int
+    rule: RuleId
+    name: str
+    reason: UnevaluatedReason
+
+    def __str__(self) -> str:
+        return f"{self.file}:{self.line}: {self.rule} {self.name} {self.reason}"
 
 
 @dataclass(slots=True)
@@ -110,13 +150,27 @@ def parse_labels(text: str, file: str) -> list[Expected]:
     return expected
 
 
+def parse_unevaluated_labels(text: str, file: str) -> list[ExpectedUnevaluated]:
+    expected: list[ExpectedUnevaluated] = []
+    for number, line in enumerate(text.splitlines(), start=1):
+        for label in _UNEVALUATED_LABEL.finditer(line):
+            expected.extend(_unevaluated_items(label.group(1), file, number))
+    return expected
+
+
 def labels_in(root: Path) -> list[Expected]:
-    return [
-        item
-        for path in sorted(root.rglob("*"))
-        if path.suffix.lower() in _SOURCE_SUFFIXES
-        for item in parse_labels(path.read_text(encoding="utf-8"), relative_path(str(path), root))
-    ]
+    return [item for text, file in _sources(root) for item in parse_labels(text, file)]
+
+
+def unevaluated_labels_in(root: Path) -> list[ExpectedUnevaluated]:
+    return [item for text, file in _sources(root) for item in parse_unevaluated_labels(text, file)]
+
+
+def _sources(root: Path) -> Iterator[tuple[str, str]]:
+    """The text of each source file below ``root``, with its path as the analysis spells it."""
+    for path in sorted(root.rglob("*")):
+        if path.suffix.lower() in _SOURCE_SUFFIXES:
+            yield path.read_text(encoding="utf-8"), relative_path(str(path), root)
 
 
 def actual(finding: Finding, root: Path) -> Actual:
@@ -128,6 +182,17 @@ def actual(finding: Finding, root: Path) -> Actual:
         name=finding.symbol.name,
         confidence=finding.confidence,
         fixability=finding.fixability,
+    )
+
+
+def actual_unevaluated(item: Unevaluated, root: Path) -> ActualUnevaluated:
+    start = item.symbol.span.start
+    return ActualUnevaluated(
+        file=relative_path(start.path, root),
+        line=start.line,
+        rule=item.rule,
+        name=item.symbol.name,
+        reason=item.reason,
     )
 
 
@@ -153,6 +218,30 @@ def compare(expected: Iterable[Expected], found: Iterable[Actual]) -> Comparison
         result.matched.append((match, item))
     result.missed = pending
     return result
+
+
+def compare_unevaluated(
+    expected: Iterable[ExpectedUnevaluated], found: Iterable[ActualUnevaluated]
+) -> tuple[list[ExpectedUnevaluated], list[ActualUnevaluated]]:
+    """The labels that no symbol matched, and the symbols that no label matched."""
+    pending = list(expected)
+    unexpected: list[ActualUnevaluated] = []
+    for item in found:
+        match = next(
+            (
+                label
+                for label in pending
+                if (label.file, label.line, label.rule, label.reason)
+                == (item.file, item.line, item.rule, item.reason)
+                and label.name in {None, item.name}
+            ),
+            None,
+        )
+        if match is None:
+            unexpected.append(item)
+        else:
+            pending.remove(match)
+    return pending, unexpected
 
 
 def counts_by_rule(comparisons: Iterable[Comparison]) -> dict[RuleId, RuleCounts]:
@@ -186,6 +275,22 @@ def _items(text: str, file: str, line: int) -> Iterator[Expected]:
             confidence=Confidence.UNCERTAIN if uncertain else Confidence.CERTAIN,
             # An uncertain finding always needs a manual check.
             fixability=Fixability.MANUAL if uncertain or _MANUAL in modifiers else Fixability.AUTO,
+        )
+
+
+def _unevaluated_items(text: str, file: str, line: int) -> Iterator[ExpectedUnevaluated]:
+    for part in text.split(";"):
+        if not part.strip():
+            continue
+        found = _UNEVALUATED_ITEM.fullmatch(part)
+        if found is None or found.group(1) not in _RULES or found.group(3) not in _REASONS:
+            raise LabelError(f"{file}:{line}: cannot read the label '{part.strip()}'")
+        yield ExpectedUnevaluated(
+            file=file,
+            line=line,
+            rule=_RULES[found.group(1)],
+            name=found.group(2),
+            reason=_REASONS[found.group(3)],
         )
 
 
