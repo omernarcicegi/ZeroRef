@@ -25,6 +25,7 @@ from zeroref.report import (
     finding_message,
     location,
     summary_lines,
+    unevaluated_lines,
 )
 
 _TEMPLATE = "report.html.j2"
@@ -96,6 +97,10 @@ def render_html(report: Report, summary: RunSummary, sources: SourceReader, lang
             version=__version__,
             summary=summary,
             diagnostics=diagnostic_lines(report, paths, lang),
+            unevaluated=unevaluated_lines(report, paths, lang),
+            unevaluated_title=translate(
+                MessageKey.UNEVALUATED_SECTION, lang, count=len(report.result.unevaluated)
+            ),
             degraded=degraded_line(report, lang) if report.result.degraded else None,
             totals=list(summary_lines(report, lang)),
             findings=findings,

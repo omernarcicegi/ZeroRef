@@ -10,6 +10,18 @@ MESSAGES = {
     MessageKey.UNUSED_STATIC: "'{name}' static değişkeni hiç kullanılmıyor",
     MessageKey.WRITE_ONLY_STATIC: "'{name}' static değişkenine yazılıyor ama hiç okunmuyor",
     MessageKey.WRITTEN_HERE: "'{name}' burada yazılıyor",
+    MessageKey.MEMBER_SUBJECT: "'{owner}' içindeki '{name}' üyesi",
+    MessageKey.GLOBAL_SUBJECT: "'{name}' global değişkeni",
+    MessageKey.STATIC_SUBJECT: "'{name}' static değişkeni",
+    MessageKey.UNEVALUATED_INVALID: (
+        "{subject} değerlendirilemedi: bildiriminde hata var (ör. türü tanınmıyor)"
+    ),
+    MessageKey.UNEVALUATED_LOST: (
+        "{subject} değerlendirilemedi: onu kullanıyor olabilecek kodda hata var"
+    ),
+    MessageKey.LOST_USE_HERE: "'{name}' burada, hatalı kodda kullanılıyor olabilir",
+    MessageKey.SUMMARY_UNEVALUATED: "değerlendirilemeyen: {count}",
+    MessageKey.UNEVALUATED_SECTION: "Değerlendirilemeyen semboller ({count})",
     MessageKey.UNKNOWN_KEEP_RULE: "zeroref:keep içinde bilinmeyen kural: '{rule}'",
     MessageKey.UNIT_NOT_PARSED: "derleme birimi ayrıştırılamadı: {reason}",
     MessageKey.DEGRADED: (

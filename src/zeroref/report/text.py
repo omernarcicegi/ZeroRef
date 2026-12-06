@@ -18,6 +18,7 @@ from zeroref.report import (
     finding_message,
     location,
     summary_lines,
+    unevaluated_lines,
 )
 
 
@@ -28,6 +29,7 @@ def render_text(report: Report, lang: Language) -> str:
         lines.append(degraded_line(report, lang))
     for finding in report.result.findings:
         lines.extend(_finding_lines(finding, paths, lang))
+    lines.extend(unevaluated_lines(report, paths, lang))
     if lines:
         lines.append("")
     lines.extend(summary_lines(report, lang))
