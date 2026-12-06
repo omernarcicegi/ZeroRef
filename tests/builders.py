@@ -20,6 +20,7 @@ from zeroref.model import (
     DiagnosticSeverity,
     LayoutReason,
     LayoutSignal,
+    LostMention,
     ParseDiagnostic,
     PositionalInit,
     Reference,
@@ -156,6 +157,11 @@ def positional(
     return PositionalInit(target.symbol_id, span, brace_elided, from_macro)
 
 
+def lost(span: SourceSpan, *, member_access: bool = False) -> LostMention:
+    """The name at ``span``, as written in code that clang dropped from the syntax tree."""
+    return LostMention(_text_of(span), span, member_access)
+
+
 def error(message: str = "'board.h' file not found") -> ParseDiagnostic:
     return ParseDiagnostic(DiagnosticSeverity.FATAL, message, None, "Lexical or Preprocessor Issue")
 
@@ -170,6 +176,7 @@ class Unit:
     positional_inits: tuple[PositionalInit, ...] = ()
     inactive_ranges: tuple[SourceSpan, ...] = ()
     diagnostics: tuple[ParseDiagnostic, ...] = ()
+    lost_mentions: tuple[LostMention, ...] = ()
     configuration: str = CONFIGURATIONS[0]
     main_file: str = "main.c"
 
@@ -184,6 +191,7 @@ class Unit:
             positional_inits=self.positional_inits,
             inactive_ranges=self.inactive_ranges,
             diagnostics=self.diagnostics,
+            lost_mentions=self.lost_mentions,
         )
 
 

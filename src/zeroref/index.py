@@ -18,6 +18,7 @@ from zeroref.model import (
     AccessKind,
     FileRole,
     LayoutReason,
+    LostMention,
     ParseDiagnostic,
     PositionalInit,
     Reference,
@@ -70,6 +71,7 @@ class _MergedFacts:
     storage_sharers: Mapping[str, frozenset[str]]
     mentions: MentionIndex
     problems: tuple[UnitProblem, ...]
+    lost_mentions: Mapping[str, tuple[LostMention, ...]] = dataclasses.field(default_factory=dict)
 
 
 class SymbolIndex:
@@ -88,6 +90,7 @@ class SymbolIndex:
         self._storage_sharers = facts.storage_sharers
         self._mentions = facts.mentions
         self._problems = facts.problems
+        self._lost_mentions = facts.lost_mentions
         self._sources = sources
         self._roles: dict[str, FileRole] = {}
         self._keep_markers: dict[str, dict[int, KeepMarker]] = {}
@@ -122,6 +125,15 @@ class SymbolIndex:
         self, name: str, kinds: Collection[MentionKind] = frozenset(MentionKind)
     ) -> tuple[Mention, ...]:
         return self._mentions.mentions(name, kinds)
+
+    def lost_uses(self, name: str, *, member: bool) -> tuple[SourceSpan, ...]:
+        """Where ``name`` was written in code that clang dropped, by file and offset.
+
+        A member is named after "." or "->", a variable is not.
+        """
+        return tuple(
+            item.span for item in self._lost_mentions.get(name, ()) if item.member_access is member
+        )
 
     def role_of(self, path: str) -> FileRole:
         role = self._roles.get(path)
@@ -159,6 +171,7 @@ class IndexBuilder:
         self._handed_to: dict[str, set[str | None]] = {}
         self._inactive: dict[str, set[SourceSpan]] = {}
         self._problems: list[UnitProblem] = []
+        self._lost: dict[str, dict[tuple[str, int, bool], LostMention]] = {}
 
     def add(self, facts: TranslationUnitFacts) -> None:
         for symbol in facts.symbols:
@@ -173,6 +186,9 @@ class IndexBuilder:
             self._handed_to.setdefault(use.record_id, set()).add(use.callee_id)
         for span in facts.inactive_ranges:
             self._inactive.setdefault(span.start.path, set()).add(span)
+        for mention in facts.lost_mentions:
+            place = (mention.span.start.path, mention.span.start.offset, mention.member_access)
+            self._lost.setdefault(mention.name, {}).setdefault(place, mention)
         if facts.diagnostics:
             self.add_problem(
                 UnitProblem(facts.project, facts.configuration, facts.main_file, facts.diagnostics)
@@ -210,6 +226,10 @@ class IndexBuilder:
             read_out_of_sight=self._read_out_of_sight(declarations, layout_reasons),
             storage_sharers=_storage_sharers(declarations),
             mentions=mentions,
+            lost_mentions={
+                name: tuple(found[place] for place in sorted(found))
+                for name, found in self._lost.items()
+            },
             problems=tuple(
                 sorted(
                     self._problems,

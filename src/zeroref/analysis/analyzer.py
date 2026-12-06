@@ -1,7 +1,8 @@
 """Findings of unused and write-only symbols in a ``SymbolIndex``.
 
 The analysis is conservative: anything that may read a symbol keeps it, and
-anything that makes removing it risky marks the finding for manual review.
+anything that makes removing it risky marks the finding for manual review. A
+symbol whose uses a parse error may hide is set aside rather than reported.
 """
 
 from collections.abc import Iterable
@@ -24,6 +25,8 @@ from zeroref.model import (
     SymbolDecl,
     SymbolKind,
     Uncertainty,
+    Unevaluated,
+    UnevaluatedReason,
 )
 from zeroref.suppression import is_kept
 from zeroref.text_scan import MentionKind
@@ -44,6 +47,8 @@ _SECTION_RISK = RiskTag(RiskKind.LAYOUT_SENSITIVE, LayoutReason.SECTION)
 class AnalysisResult:
     findings: tuple[Finding, ...]  # by file, line, column and rule
     problems: tuple[UnitProblem, ...]
+    # Would-be findings that a parse error may make wrong, in the order of findings.
+    unevaluated: tuple[Unevaluated, ...] = ()
 
     @property
     def degraded(self) -> bool:
@@ -52,16 +57,22 @@ class AnalysisResult:
 
 
 def analyze(index: SymbolIndex, policy: AnalysisPolicy) -> AnalysisResult:
-    findings = [
-        finding
-        for symbol in index.symbols()
-        if (finding := _finding(index, policy, symbol)) is not None
-    ]
-    findings.sort(key=_order)
-    return AnalysisResult(tuple(findings), index.problems)
+    findings: list[Finding] = []
+    unevaluated: list[Unevaluated] = []
+    for symbol in index.symbols():
+        outcome = _outcome(index, policy, symbol)
+        if isinstance(outcome, Finding):
+            findings.append(outcome)
+        elif outcome is not None:
+            unevaluated.append(outcome)
+    findings.sort(key=lambda item: _order(item.symbol, item.rule))
+    unevaluated.sort(key=lambda item: _order(item.symbol, item.rule))
+    return AnalysisResult(tuple(findings), index.problems, tuple(unevaluated))
 
 
-def _finding(index: SymbolIndex, policy: AnalysisPolicy, symbol: SymbolDecl) -> Finding | None:
+def _outcome(
+    index: SymbolIndex, policy: AnalysisPolicy, symbol: SymbolDecl
+) -> Finding | Unevaluated | None:
     rules = RULES_BY_KIND.get(symbol.kind)
     if rules is None:
         return None
@@ -73,12 +84,29 @@ def _finding(index: SymbolIndex, policy: AnalysisPolicy, symbol: SymbolDecl) -> 
         return None
     writes = _unique(item.span for item in references if item.access in WRITES)
     rule = rules.write_only if writes else rules.unused
-    if rule not in policy.enabled_rules:
+    if rule not in policy.enabled_rules or _kept(index, policy, declarations, rule):
         return None
-    for declaration in declarations:
-        markers = index.keep_markers(declaration.span.start.path)
-        if is_kept(declaration, rule, markers, policy.keep_names):
-            return None
+    return _unevaluated(index, symbol, declarations, rule) or _finding(
+        index, symbol, declarations, rule, writes
+    )
+
+
+def _kept(
+    index: SymbolIndex, policy: AnalysisPolicy, declarations: Iterable[SymbolDecl], rule: RuleId
+) -> bool:
+    return any(
+        is_kept(item, rule, index.keep_markers(item.span.start.path), policy.keep_names)
+        for item in declarations
+    )
+
+
+def _finding(
+    index: SymbolIndex,
+    symbol: SymbolDecl,
+    declarations: tuple[SymbolDecl, ...],
+    rule: RuleId,
+    writes: tuple[SourceSpan, ...],
+) -> Finding:
     uncertainty = _uncertainty(index, symbol, declarations, rule)
     risks = _risks(index, symbol, declarations)
     manual_reasons = tuple(str(item) for item in (*risks, *uncertainty))
@@ -92,6 +120,21 @@ def _finding(index: SymbolIndex, policy: AnalysisPolicy, symbol: SymbolDecl) -> 
         manual_reasons=manual_reasons,
         related=writes,
     )
+
+
+def _unevaluated(
+    index: SymbolIndex, symbol: SymbolDecl, declarations: tuple[SymbolDecl, ...], rule: RuleId
+) -> Unevaluated | None:
+    """Why a parse error may hide the uses of a would-be finding, if it may."""
+    # Clang drops every use of a symbol whose declaration it found an error in.
+    if any(SymbolAttribute.INVALID in item.attributes for item in declarations):
+        return Unevaluated(rule, symbol, UnevaluatedReason.INVALID_DECLARATION, None)
+    # Which record a lost member access went through is unknown, so a lost
+    # "x.b" sets aside every member named b.
+    lost = index.lost_uses(symbol.name, member=symbol.kind is SymbolKind.MEMBER)
+    if lost:
+        return Unevaluated(rule, symbol, UnevaluatedReason.LOST_USE, lost[0])
+    return None
 
 
 def _reportable(index: SymbolIndex, symbol: SymbolDecl, declarations: Iterable[SymbolDecl]) -> bool:
@@ -195,6 +238,6 @@ def _unique(spans: Iterable[SourceSpan]) -> tuple[SourceSpan, ...]:
     return tuple(dict.fromkeys(spans))
 
 
-def _order(finding: Finding) -> tuple[str, int, int, str]:
-    start = finding.symbol.span.start
-    return (start.path, start.line, start.column, finding.rule)
+def _order(symbol: SymbolDecl, rule: RuleId) -> tuple[str, int, int, str]:
+    start = symbol.span.start
+    return (start.path, start.line, start.column, rule)

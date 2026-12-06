@@ -129,6 +129,13 @@ class Uncertainty(StrEnum):
     READ_THROUGH_UNION = "read-through-union"
 
 
+class UnevaluatedReason(StrEnum):
+    """Why a parse error may hide the uses of a symbol."""
+
+    INVALID_DECLARATION = "invalid-declaration"
+    LOST_USE = "lost-use"
+
+
 class RiskKind(StrEnum):
     LAYOUT_SENSITIVE = "layout-sensitive"
     VOLATILE = "volatile"
@@ -265,3 +272,13 @@ class Finding:
     fixability: Fixability
     manual_reasons: tuple[str, ...]
     related: tuple[SourceSpan, ...]  # the writes of a write-only symbol
+
+
+@dataclass(frozen=True, slots=True)
+class Unevaluated:
+    """A symbol that would be a finding, but whose uses a parse error may hide."""
+
+    rule: RuleId  # the finding it would be
+    symbol: SymbolDecl
+    reason: UnevaluatedReason
+    lost_use: SourceSpan | None  # for LOST_USE, the first place its name was lost

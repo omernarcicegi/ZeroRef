@@ -7,6 +7,7 @@ from tests.builders import (
     Workspace,
     decl,
     error,
+    lost,
     member,
     positional,
     record_id,
@@ -31,6 +32,8 @@ from zeroref.model import (
     SymbolDecl,
     SymbolKind,
     Uncertainty,
+    Unevaluated,
+    UnevaluatedReason,
 )
 
 HEADER = """\
@@ -427,6 +430,91 @@ def test_a_degraded_analysis_makes_every_finding_uncertain(ws: Workspace) -> Non
     assert {(item.uncertainty, item.fixability) for item in result.findings} == {
         ((Uncertainty.DEGRADED,), Fixability.MANUAL)
     }
+
+
+def test_a_would_be_finding_whose_declaration_is_invalid_is_not_evaluated(
+    ws: Workspace,
+) -> None:
+    invalid = member(ws.span("regs.h", "beta"), "T", attributes=(SymbolAttribute.INVALID,))
+
+    result = run_analysis(ws, Unit((invalid,), diagnostics=(error(),)))
+
+    assert result.findings == ()
+    assert result.unevaluated == (
+        Unevaluated(RuleId.UNUSED_MEMBER, invalid, UnevaluatedReason.INVALID_DECLARATION, None),
+    )
+
+
+def test_a_member_whose_access_was_lost_with_its_statement_is_not_evaluated(
+    ws: Workspace,
+) -> None:
+    access = ws.span("main.c", "beta")
+    broken = Unit(diagnostics=(error(),), lost_mentions=(lost(access, member_access=True),))
+
+    result = run_analysis(ws, Unit((beta(ws),)), broken)
+
+    assert result.findings == ()
+    assert result.unevaluated == (
+        Unevaluated(RuleId.UNUSED_MEMBER, beta(ws), UnevaluatedReason.LOST_USE, access),
+    )
+
+
+def test_a_variable_named_in_lost_code_is_not_evaluated(ws: Workspace) -> None:
+    write = ref(counter(ws), AccessKind.WRITE, ws.span("main.c", "counter", 2))
+    mention = ws.span("main.c", "counter", 2)
+    broken = Unit(diagnostics=(error(),), lost_mentions=(lost(mention),))
+
+    result = run_analysis(ws, Unit((counter(ws),), (write,)), broken)
+
+    assert [(item.rule, item.reason) for item in result.unevaluated] == [
+        (RuleId.WRITE_ONLY_GLOBAL, UnevaluatedReason.LOST_USE)
+    ]
+
+
+@pytest.mark.parametrize("member_access", [False, True])
+def test_a_lost_name_sets_aside_only_symbols_of_its_kind(
+    ws: Workspace, member_access: bool
+) -> None:
+    """A lost "x.beta" may read a member beta, and a lost "beta" a variable, not the other."""
+    mention = lost(ws.span("main.c", "beta"), member_access=member_access)
+    variable = decl(ws.span("regs.h", "beta"), "beta", SymbolKind.GLOBAL)
+    broken = Unit(diagnostics=(error(),), lost_mentions=(mention,), main_file="other.c")
+
+    result = run_analysis(ws, Unit((beta(ws),)), Unit((variable,), main_file="lib.c"), broken)
+
+    assert [item.symbol.kind for item in result.unevaluated] == [
+        SymbolKind.MEMBER if member_access else SymbolKind.GLOBAL
+    ]
+    assert [item.symbol.kind for item in result.findings] == [
+        SymbolKind.GLOBAL if member_access else SymbolKind.MEMBER
+    ]
+
+
+def test_a_used_symbol_is_not_set_aside_for_its_invalid_declaration(ws: Workspace) -> None:
+    invalid = member(ws.span("regs.h", "beta"), "T", attributes=(SymbolAttribute.INVALID,))
+    read = ref(invalid, AccessKind.READ, ws.span("main.c", "beta"))
+
+    result = run_analysis(ws, Unit((invalid,), (read,), diagnostics=(error(),)))
+
+    assert (result.findings, result.unevaluated) == ((), ())
+
+
+def test_a_kept_symbol_is_not_set_aside(tmp_path: Path) -> None:
+    ws = workspace(tmp_path, {**FILES, "regs.h": "struct T { int beta; }; // zeroref:keep\n"})
+    invalid = member(ws.span("regs.h", "beta"), "T", attributes=(SymbolAttribute.INVALID,))
+
+    result = run_analysis(ws, Unit((invalid,), diagnostics=(error(),)))
+
+    assert result.unevaluated == ()
+
+
+def test_a_symbol_of_a_rule_turned_off_is_not_set_aside(tmp_path: Path) -> None:
+    ws = workspace(tmp_path, FILES, {"rules": {"unused-member": False}})
+    invalid = member(ws.span("regs.h", "beta"), "T", attributes=(SymbolAttribute.INVALID,))
+
+    result = run_analysis(ws, Unit((invalid,), diagnostics=(error(),)))
+
+    assert result.unevaluated == ()
 
 
 def test_an_analysis_without_problems_is_not_degraded(ws: Workspace) -> None:

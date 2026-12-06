@@ -8,6 +8,7 @@ from tests.builders import (
     build_index,
     decl,
     error,
+    lost,
     member,
     positional,
     record_id,
@@ -366,3 +367,18 @@ def test_configured_names_do_not_match_locals_or_parameters(
     index = build_index(ws, Unit((local,)))
 
     assert index.layout_reasons(record_id("Point")) == frozenset()
+
+
+def test_a_name_lost_by_many_units_is_one_lost_use_per_place(ws: Workspace) -> None:
+    first = ws.span("main.c", "counter", 2)
+    second = ws.span("other.c", "counter", 2)
+    units = [
+        Unit(lost_mentions=(lost(span),), main_file=main_file)
+        for main_file in ("other.c", "main.c")
+        for span in (second, first)
+    ]
+
+    index = build_index(ws, *units)
+
+    assert index.lost_uses("counter", member=False) == (first, second)
+    assert index.lost_uses("counter", member=True) == ()
