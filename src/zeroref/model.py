@@ -76,6 +76,9 @@ class SymbolAttribute(StrEnum):
     HEADER_GUARD = "header_guard"
     EXTERN_DECL = "extern_decl"
     SECTION = "section"  # placed by a section attribute
+    # Clang found an error in the declaration, such as a type it does not know,
+    # and dropped the uses of the symbol from the syntax tree.
+    INVALID = "invalid"
 
 
 class AccessKind(StrEnum):
@@ -211,6 +214,16 @@ class PositionalInit:
 
 
 @dataclass(frozen=True, slots=True)
+class LostMention:
+    """A name in code that clang dropped from the syntax tree because of an error."""
+
+    name: str
+    # Where it is written, or where the macro whose definition writes it is used.
+    span: SourceSpan
+    member_access: bool  # written after "." or "->"
+
+
+@dataclass(frozen=True, slots=True)
 class ParseDiagnostic:
     severity: DiagnosticSeverity
     message: str
@@ -230,6 +243,7 @@ class TranslationUnitFacts:
     inactive_ranges: tuple[SourceSpan, ...]
     diagnostics: tuple[ParseDiagnostic, ...]
     whole_object_uses: tuple[WholeObjectUse, ...] = ()
+    lost_mentions: tuple[LostMention, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

@@ -35,3 +35,13 @@ def test_integer_value_of_a_function_is_none(tmp_path: Path) -> None:
     function = declaration_named(tmp_path, "void v(void);", "v")
 
     assert capi().integer_value(function) is None
+
+
+@pytest.mark.parametrize(("name", "invalid"), [("unknown", True), ("known", False)])
+def test_a_field_of_an_unknown_type_is_an_invalid_declaration(
+    tmp_path: Path, name: str, invalid: bool
+) -> None:
+    record = declaration_named(tmp_path, "struct S { Unknown unknown; int known; };", "S")
+    (field,) = [item for item in record.get_children() if item.spelling == name]
+
+    assert capi().is_invalid_declaration(field) is invalid

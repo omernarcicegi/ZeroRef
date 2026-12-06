@@ -14,10 +14,13 @@ from clang.cindex import (
     Diagnostic,
     SourceLocation,
     StorageClass,
+    Token,
+    TokenKind,
     TranslationUnit,
     TypeKind,
 )
 
+from zeroref.c_text import directive_ranges
 from zeroref.discovery import CompileJob
 from zeroref.frontend.access import Frame, classify, is_array, kind_of
 from zeroref.frontend.clang_capi import capi
@@ -42,6 +45,7 @@ from zeroref.model import (
     DiagnosticSeverity,
     LayoutReason,
     LayoutSignal,
+    LostMention,
     ParseDiagnostic,
     PositionalInit,
     Reference,
@@ -67,6 +71,31 @@ _OBJECTS = frozenset(
     }
 )
 _DECLARATORS = frozenset({CursorKind.FIELD_DECL, CursorKind.VAR_DECL})
+# Cursors whose spelling is the name written at their location. Inside a macro
+# expansion their location is where the macro is used.
+_NAMING_KINDS = frozenset(
+    {
+        CursorKind.DECL_REF_EXPR,
+        CursorKind.MEMBER_REF_EXPR,
+        CursorKind.MEMBER_REF,
+        CursorKind.TYPE_REF,
+        CursorKind.LABEL_REF,
+        CursorKind.LABEL_STMT,
+        CursorKind.VAR_DECL,
+        CursorKind.FIELD_DECL,
+        CursorKind.PARM_DECL,
+        CursorKind.FUNCTION_DECL,
+        CursorKind.TYPEDEF_DECL,
+        CursorKind.STRUCT_DECL,
+        CursorKind.UNION_DECL,
+        CursorKind.ENUM_DECL,
+        CursorKind.ENUM_CONSTANT_DECL,
+        CursorKind.MACRO_INSTANTIATION,
+    }
+)
+_MEMBER_OPERATORS = frozenset({".", "->"})
+_OPEN_PARENTHESIS = "("
+_CLOSE_PARENTHESIS = ")"
 _SCOPE_SEPARATOR = "::"
 _ANONYMOUS = "(anonymous)"
 # The USR of a named tag ends in its kind and name: "c:@S@Outer", "c:@E@Color".
@@ -140,8 +169,14 @@ class _Extents:
         return cls(starts, ends)
 
     def cover(self, offset: int) -> bool:
+        return self.start_covering(offset) is not None
+
+    def start_covering(self, offset: int) -> int | None:
+        """The start of the range that holds ``offset``, if one does."""
         position = bisect.bisect_right(self.starts, offset) - 1
-        return position >= 0 and offset < self.ends[position]
+        if position >= 0 and offset < self.ends[position]:
+            return self.starts[position]
+        return None
 
 
 def extract_facts(tu: TranslationUnit, job: CompileJob) -> TranslationUnitFacts:
@@ -171,6 +206,12 @@ class _Extractor:
         self._placeable: dict[str, list[Cursor]] = {}
         self._macro_extents: dict[str, list[tuple[int, int]]] = {}
         self._merged_extents: dict[str, _Extents] | None = None  # once the walk is done
+        # Clang drops code with errors from the syntax tree; in a unit with errors,
+        # the names written in the code are compared with those the tree still has.
+        self._has_errors = any(item.severity >= Diagnostic.Error for item in tu.diagnostics)
+        self._named_at: set[tuple[str, int, str]] = set()  # path, offset, name
+        self._expansions: list[tuple[SourceSpan, Cursor]] = []  # macro uses and definitions
+        self._body_names: dict[tuple[str, int], list[tuple[str, bool]]] = {}
         visit_record = self._record
         self._visitors: dict[CursorKind, Callable[[_Node, list[_Node]], bool]] = {
             CursorKind.INCLUSION_DIRECTIVE: _skip,
@@ -210,6 +251,7 @@ class _Extractor:
             inactive_ranges=inactive_ranges,
             diagnostics=self._diagnostics(),
             whole_object_uses=tuple(self._whole_object_uses.values()),
+            lost_mentions=self._lost_mentions(inactive_ranges) if self._has_errors else (),
         )
 
     def _walk(self) -> None:
@@ -226,6 +268,8 @@ class _Extractor:
             node = _Node(cursor, kind_of(cursor), index)
             node.children = list(cursor.get_children())
             path.append(node)
+            if self._has_errors and node.kind in _NAMING_KINDS:
+                self._note_name(cursor)
             visitor = self._visitors.get(node.kind) if node.kind is not None else None
             if visitor is None or visitor(node, path):
                 pending.extend(
@@ -356,6 +400,8 @@ class _Extractor:
         if definition is not None and self._in_project(definition):
             symbol_id = self._symbol_id(definition)
             self._add_reference(symbol_id, AccessKind.MACRO_USE, span, None, is_macro_use=True)
+            if self._has_errors:
+                self._expansions.append((span, definition))
         return False
 
     def _type_reference(self, node: _Node, path: list[_Node]) -> bool:
@@ -456,8 +502,7 @@ class _Extractor:
         """Signal the records of variables that TI pragmas place in memory."""
         if not self._placeable:
             return
-        names = {str(self._job.main_file), *(item.include.name for item in self._tu.get_includes())}
-        for name in names:
+        for name in self._file_names():
             file = self._file(name)
             if file.packaged:
                 continue
@@ -480,6 +525,8 @@ class _Extractor:
     ) -> None:
         if _is_volatile(cursor):
             attributes.add(SymbolAttribute.VOLATILE)
+        if self._has_errors and capi().is_invalid_declaration(cursor):
+            attributes.add(SymbolAttribute.INVALID)
         self._add_symbol(cursor, kind, scope, frozenset(attributes), record_id)
 
     def _add_symbol(
@@ -583,12 +630,109 @@ class _Extractor:
         )
 
     def _in_macro(self, span: SourceSpan) -> bool:
+        extents = self._expansion_extents().get(span.start.path)
+        return extents is not None and extents.cover(span.start.offset)
+
+    def _expansion_extents(self) -> dict[str, _Extents]:
+        """The ranges of the macro uses of each file; available once the walk is done."""
         if self._merged_extents is None:
             self._merged_extents = {
                 path: _Extents.merged(ranges) for path, ranges in self._macro_extents.items()
             }
-        extents = self._merged_extents.get(span.start.path)
-        return extents is not None and extents.cover(span.start.offset)
+        return self._merged_extents
+
+    def _note_name(self, cursor: Cursor) -> None:
+        location = cursor.location
+        if location.file is not None:
+            path = self._file(location.file.name).path
+            self._named_at.add((path, location.offset, str(cursor.spelling)))
+
+    def _lost_mentions(self, inactive_ranges: tuple[SourceSpan, ...]) -> tuple[LostMention, ...]:
+        found: dict[tuple[str, str, int], LostMention] = {}
+        mentions = [
+            *(
+                mention
+                for name in self._file_names()
+                if not self._file(name).packaged
+                for mention in self._unparsed_names(name, inactive_ranges)
+            ),
+            *(
+                mention
+                for span, definition in self._expansions
+                for mention in self._dropped_expansion_names(span, definition)
+            ),
+        ]
+        for mention in mentions:
+            key = (mention.name, mention.span.start.path, mention.span.start.offset)
+            found.setdefault(key, mention)
+        return tuple(found.values())
+
+    def _unparsed_names(
+        self, name: str, inactive_ranges: tuple[SourceSpan, ...]
+    ) -> list[LostMention]:
+        """Names written in the code of file ``name`` that the syntax tree does not have."""
+        path = self._file(name).path
+        source = Path(path).read_bytes()
+        skipped = _Extents.merged(
+            [
+                *directive_ranges(source),
+                *(
+                    (item.start.offset, item.end_offset)
+                    for item in inactive_ranges
+                    if item.start.path == path
+                ),
+            ]
+        )
+        expansions = self._expansion_extents().get(path)
+        lost: list[LostMention] = []
+        previous = ""
+        for token in self._tu.get_tokens(extent=self._tu.get_extent(name, (0, len(source)))):
+            if token.kind == TokenKind.COMMENT:
+                continue
+            spelling = str(token.spelling)
+            if token.kind == TokenKind.IDENTIFIER:
+                offset = int(token.location.offset)
+                # The names of a macro use show up where the macro is used.
+                anchor = expansions.start_covering(offset) if expansions else None
+                seen = (path, offset if anchor is None else anchor, spelling) in self._named_at
+                if not seen and not skipped.cover(offset):
+                    span = _token_span(path, token)
+                    lost.append(LostMention(spelling, span, previous in _MEMBER_OPERATORS))
+            previous = spelling
+        return lost
+
+    def _dropped_expansion_names(self, span: SourceSpan, definition: Cursor) -> list[LostMention]:
+        """Names in the definition of a macro used at ``span`` that its expansion lost."""
+        extents = self._expansion_extents()[span.start.path]
+        anchor = extents.start_covering(span.start.offset)
+        return [
+            LostMention(name, span, member_access)
+            for name, member_access in self._definition_names(definition)
+            if (span.start.path, anchor, name) not in self._named_at
+        ]
+
+    def _definition_names(self, definition: Cursor) -> list[tuple[str, bool]]:
+        """The names in the body of a macro definition, other than its parameters."""
+        location = definition.location
+        key = (str(location.file.name), int(location.offset))
+        known = self._body_names.get(key)
+        if known is not None:
+            return known
+        tokens = [item for item in definition.get_tokens() if item.kind != TokenKind.COMMENT]
+        parameters, body = _macro_parts(tokens)
+        names: list[tuple[str, bool]] = []
+        previous = ""
+        for token in body:
+            spelling = str(token.spelling)
+            if token.kind == TokenKind.IDENTIFIER and spelling not in parameters:
+                names.append((spelling, previous in _MEMBER_OPERATORS))
+            previous = spelling
+        self._body_names[key] = names
+        return names
+
+    def _file_names(self) -> set[str]:
+        """The names of the main file and of every file it includes, as clang spells them."""
+        return {str(self._job.main_file), *(item.include.name for item in self._tu.get_includes())}
 
     def _inactive_ranges(self) -> tuple[SourceSpan, ...]:
         spans = []
@@ -692,6 +836,33 @@ def _skip(node: _Node, path: list[_Node]) -> bool:
     return False
 
 
+def _token_span(path: str, token: Token) -> SourceSpan:
+    extent = token.extent
+    start = SourcePos(path, extent.start.offset, extent.start.line, extent.start.column)
+    return SourceSpan(start, extent.end.offset)
+
+
+def _macro_parts(tokens: list[Token]) -> tuple[set[str], list[Token]]:
+    """The parameters and the body of a macro definition, given by its tokens."""
+    if not tokens:
+        return set(), []
+    name, rest = tokens[0], tokens[1:]
+    # A macro takes parameters only if "(" follows its name without a space.
+    if (
+        not rest
+        or rest[0].spelling != _OPEN_PARENTHESIS
+        or rest[0].extent.start.offset != name.extent.end.offset
+    ):
+        return set(), rest
+    parameters: set[str] = set()
+    for position, token in enumerate(rest[1:], start=1):
+        if token.spelling == _CLOSE_PARENTHESIS:
+            return parameters, rest[position + 1 :]
+        if token.kind == TokenKind.IDENTIFIER:
+            parameters.add(str(token.spelling))
+    return parameters, []
+
+
 def _defines_without_saying(cursor: Cursor, kind: SymbolKind) -> bool:
     """True for definitions that clang does not count as such.
 
@@ -731,16 +902,21 @@ def _enclosing_function(path: list[_Node]) -> _Node:
 
 
 def _declarator_of(record: Cursor, siblings: list[Cursor], index: int) -> str | None:
-    """Name of the field or variable declared right after ``record`` with it as its type.
+    """Name of the field, variable or typedef declared right after ``record`` with it as its type.
 
     ``None`` when there is none, as for an anonymous member record.
     """
     if index + 1 >= len(siblings):
         return None
     sibling = siblings[index + 1]
-    if kind_of(sibling) not in _DECLARATORS:
+    kind = kind_of(sibling)
+    if kind == CursorKind.TYPEDEF_DECL:
+        # A typedef names an anonymous struct, but clang leaves an invalid one unnamed.
+        value_type = sibling.underlying_typedef_type.get_canonical()
+    elif kind in _DECLARATORS:
+        value_type = sibling.type.get_canonical()
+    else:
         return None
-    value_type = sibling.type.get_canonical()
     while is_array(value_type):
         value_type = value_type.element_type.get_canonical()
     if value_type.get_declaration() != record:
