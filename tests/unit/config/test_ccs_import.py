@@ -3,7 +3,12 @@ from pathlib import Path
 
 import pytest
 
-from zeroref.config.ccs_import import ImportedConfiguration, ImportedProject, import_ccs_projects
+from zeroref.config.ccs_import import (
+    ImportedConfiguration,
+    ImportedProject,
+    configurations_differ,
+    import_ccs_projects,
+)
 from zeroref.config.products import InstalledProduct
 from zeroref.errors import CcsImportError
 from zeroref.model import Core
@@ -11,6 +16,16 @@ from zeroref.model import Core
 FIXTURES = Path(__file__).parents[2] / "fixtures" / "ccs"
 SDK = "/opt/ti/c2000/C2000Ware_5_02_00_00"
 SETTINGS_MODULE = "org.eclipse.cdt.core.settings"
+# The compiler options of the two CPU1 configurations of the blinky projectspec.
+RAM_OPTIONS = (
+    "--opt_level=off -I${PROJECT_ROOT}/device -I${DLIB_ROOT} "
+    "-I${PROJECT_ROOT}/device/driverlib/inc --cla_support=cla2 --define RAM --define=DEBUG "
+    "-DCPU1 --diag_warning=225"
+)
+FLASH_OPTIONS = (
+    "--opt_level=off -I${PROJECT_ROOT}/device -I${DLIB_ROOT} --define=_FLASH -DCPU1 "
+    "--tmu_support=tmu0"
+)
 
 
 @pytest.fixture
@@ -355,6 +370,86 @@ def test_missing_sysconfig_output_of_a_ccs_project_is_reported(ccs: Path) -> Non
     project = import_one(ccs / "workspace/cpu1_app")
 
     assert has_warning(project, "SysConfig", "CPU1_FLASH", "build the project in CCS")
+
+
+@pytest.mark.parametrize(("chosen", "warned"), [("CPU1_FLASH", True), ("CPU1_RAM", False)])
+def test_only_the_analyzed_configuration_needs_sysconfig_output(
+    ccs: Path, chosen: str, *, warned: bool
+) -> None:
+    shutil.rmtree(ccs / "workspace/cpu1_app/CPU1_FLASH")
+
+    (project,) = import_ccs_projects(ccs / "workspace/cpu1_app", choose=lambda *_: chosen)
+
+    assert has_warning(project, "SysConfig", "CPU1_FLASH") is warned
+
+
+def test_the_chooser_picks_among_configurations_that_differ(ccs: Path) -> None:
+    asked: list[tuple[str, tuple[str, ...]]] = []
+
+    def choose(project: str, names: tuple[str, ...]) -> str:
+        asked.append((project, names))
+        return "CPU1_FLASH"
+
+    projects = import_ccs_projects(ccs / "workspace/cpu1_app", choose=choose)
+    single = import_ccs_projects(ccs / "workspace/cm_app", choose=choose)
+
+    assert [project.configuration for project in (*projects, *single)] == ["CPU1_FLASH", None]
+    assert asked == [("cpu1_app", ("CPU1_RAM", "CPU1_FLASH"))]
+
+
+def test_the_first_of_configurations_that_build_alike_is_analyzed(ccs: Path) -> None:
+    spec = ccs / "examples/blinky/CCS/blinky.projectspec"
+    edit(spec, FLASH_OPTIONS, RAM_OPTIONS)
+    edit(
+        spec,
+        'applicableConfigurations="CPU1_RAM"',
+        'applicableConfigurations="CPU1_RAM,CPU1_FLASH"',
+    )
+    edit(spec, 'applicableConfigurations="CPU1_FLASH,CPU1_EXTRA"', 'applicableConfigurations=""')
+
+    def never(project: str, names: tuple[str, ...]) -> str:
+        raise AssertionError(f"{project} was asked to choose among {names}")
+
+    projects = {project.name: project for project in import_ccs_projects(spec, choose=never)}
+
+    assert projects["blinky_cpu1"].configuration == "CPU1_RAM"
+
+
+def test_without_a_chooser_configurations_that_differ_stay_unchosen(cpu1: ImportedProject) -> None:
+    assert cpu1.configuration is None
+
+
+def configuration(
+    name: str, *include_dirs: str, defines: tuple[str, ...] = ()
+) -> ImportedConfiguration:
+    return ImportedConfiguration(name, Core.C28X, include_dirs=include_dirs, defines=defines)
+
+
+def test_configurations_alike_but_for_their_build_folders_do_not_differ() -> None:
+    ram = configuration("CPU1_RAM", "${PROJECT_ROOT}/CPU1_RAM/syscfg", "${PROJECT_BUILD_DIR}/gen")
+    flash = configuration(
+        "CPU1_FLASH", "${PROJECT_ROOT}/CPU1_FLASH/syscfg", "${PROJECT_BUILD_DIR}/gen"
+    )
+
+    assert not configurations_differ((ram, flash))
+
+
+@pytest.mark.parametrize(
+    ("ram", "flash"),
+    [
+        (configuration("CPU1_RAM"), configuration("CPU1_FLASH", defines=("_FLASH",))),
+        (
+            configuration("CPU1_RAM", "${PROJECT_ROOT}/CPU1_RAM_OLD/syscfg"),
+            configuration("CPU1_FLASH", "${PROJECT_ROOT}/CPU1_FLASH_OLD/syscfg"),
+        ),
+        (configuration("CPU1_RAM"), ImportedConfiguration("CPU1_FLASH", Core.CLA)),
+    ],
+    ids=["defines", "folders that only start like the build folders", "core"],
+)
+def test_configurations_that_build_differently_differ(
+    ram: ImportedConfiguration, flash: ImportedConfiguration
+) -> None:
+    assert configurations_differ((ram, flash))
 
 
 def test_two_files_with_one_name_in_one_folder_are_reported(ccs: Path) -> None:

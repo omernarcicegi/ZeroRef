@@ -54,18 +54,20 @@ def test_initialized_member_of_the_photo_is_write_only_with_a_note(tmp_path: Pat
     ]
 
 
-def test_member_read_in_another_configuration_is_used(tmp_path: Path) -> None:
+def test_build_configurations_that_differ_need_a_choice(tmp_path: Path) -> None:
     workspace = copy_project("ifdef_debug", tmp_path)
 
     result = zeroref(workspace, "analyze")
 
-    assert (result.returncode, result.stdout) == (OK, "no findings\n")
+    assert result.returncode == ERROR
+    assert 'with a line configuration = "Debug" under [[projects]]' in result.stderr
 
 
-def test_member_read_only_in_inactive_code_is_uncertain(tmp_path: Path) -> None:
+def test_member_read_only_in_another_configuration_is_uncertain(tmp_path: Path) -> None:
+    # Release is analyzed; cursorVar.b is read only in the DEBUG branch of the Debug build.
     workspace = copy_project("ifdef_debug", tmp_path)
 
-    result = zeroref(workspace, "analyze", "--config", "release_only.toml")
+    result = zeroref(workspace, "analyze", "--config", "release.toml")
 
     assert result.returncode == FINDINGS
     assert result.stdout.splitlines()[0].endswith(

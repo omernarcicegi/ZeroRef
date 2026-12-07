@@ -3,6 +3,12 @@ schema_version = 1
 [[projects]]
 name = "app"
 root = "."
+configuration = "Release"
+
+[[projects.configurations]]
+name = "Debug"
+core = "c28x"
+defines = ["DEBUG"]
 
 [[projects.configurations]]
 name = "Release"

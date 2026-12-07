@@ -3,6 +3,8 @@ schema_version = 1
 [[projects]]
 name = "firmware"
 root = "."
+# The labels hold for the Debug build, which reads gDebugCounter.
+configuration = "Debug"
 
 [[projects.configurations]]
 name = "Debug"

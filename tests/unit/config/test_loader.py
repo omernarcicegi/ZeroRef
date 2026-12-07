@@ -459,3 +459,105 @@ def test_invalid_project_variable_name_is_rejected(workspace: Path) -> None:
     message = load_error(workspace, MINIMAL + "[projects.variables]\n'1X' = 'y'\n")
 
     assert "  projects[0].variables: invalid variable name '1X'" in message
+
+
+TWO_CONFIGURATIONS = (
+    PROJECT_HEADER
+    + """
+[[projects.configurations]]
+name = "CPU1_RAM"
+core = "c28x"
+defines = ["_RAM"]
+include_dirs = ["${PROJECT_BUILD_DIR}/syscfg", "cpu1/CPU1_RAM/generated"]
+
+[[projects.configurations]]
+name = "CPU1_FLASH"
+core = "c28x"
+defines = ["_FLASH"]
+include_dirs = ["${PROJECT_BUILD_DIR}/syscfg", "cpu1/CPU1_FLASH/generated"]
+"""
+)
+
+
+def test_configurations_alike_but_for_their_build_folders_need_no_choice(
+    workspace: Path,
+) -> None:
+    text = TWO_CONFIGURATIONS.replace('"_FLASH"', '"_RAM"')
+
+    config = load_config(write_config(workspace, text))
+
+    assert config.projects[0].analyzed_configuration.name == "CPU1_RAM"
+
+
+def test_configurations_that_differ_need_a_choice(workspace: Path) -> None:
+    message = load_error(workspace, TWO_CONFIGURATIONS)
+
+    assert (
+        "projects[0]: the build configurations of cpu1 differ in defines (CPU1_RAM, CPU1_FLASH); "
+        'choose the one to analyze with a line configuration = "CPU1_RAM" under [[projects]]'
+    ) in message
+
+
+def test_the_chosen_configuration_is_analyzed(workspace: Path) -> None:
+    text = TWO_CONFIGURATIONS.replace(
+        'root = "cpu1"\n', 'root = "cpu1"\nconfiguration = "CPU1_FLASH"\n'
+    )
+
+    config = load_config(write_config(workspace, text))
+
+    assert config.projects[0].analyzed_configuration.name == "CPU1_FLASH"
+
+
+def test_a_configuration_that_is_not_defined_cannot_be_chosen(workspace: Path) -> None:
+    text = MINIMAL.replace('root = "cpu1"\n', 'root = "cpu1"\nconfiguration = "CPU1_FLSH"\n')
+
+    message = load_error(workspace, text)
+
+    assert (
+        "projects[0].configuration: 'CPU1_FLSH' is not a build configuration of cpu1 (CPU1_RAM)"
+        in (message)
+    )
+
+
+def test_a_project_with_one_configuration_analyzes_it(workspace: Path) -> None:
+    config = load_config(write_config(workspace, MINIMAL))
+
+    assert config.projects[0].analyzed_configuration.name == "CPU1_RAM"
+
+
+def test_build_folders_are_told_apart_from_folders_that_start_like_them(workspace: Path) -> None:
+    text = (
+        TWO_CONFIGURATIONS.replace('"_FLASH"', '"_RAM"')
+        .replace(
+            '"${PROJECT_BUILD_DIR}/syscfg", "cpu1/CPU1_RAM/generated"',
+            '"${PROJECT_BUILD_DIR}/syscfg", "cpu1/CPU1_RAM/generated"]\n'
+            'exclude = ["${PROJECT_ROOT}/CPU1_RAM_OLD/*.c"',
+        )
+        .replace(
+            '"${PROJECT_BUILD_DIR}/syscfg", "cpu1/CPU1_FLASH/generated"',
+            '"${PROJECT_BUILD_DIR}/syscfg", "cpu1/CPU1_FLASH/generated"]\n'
+            'exclude = ["${PROJECT_ROOT}/CPU1_FLASH_OLD/*.c"',
+        )
+    )
+
+    message = load_error(workspace, text)
+
+    assert "the build configurations of cpu1 differ in exclude (CPU1_RAM, CPU1_FLASH)" in message
+
+
+def test_exclude_patterns_into_each_build_folder_are_alike(workspace: Path) -> None:
+    text = (
+        TWO_CONFIGURATIONS.replace('"_FLASH"', '"_RAM"')
+        .replace(
+            '"cpu1/CPU1_RAM/generated"',
+            '"cpu1/CPU1_RAM/generated"]\nexclude = ["${PROJECT_BUILD_DIR}/*.c"',
+        )
+        .replace(
+            '"cpu1/CPU1_FLASH/generated"',
+            '"cpu1/CPU1_FLASH/generated"]\nexclude = ["${PROJECT_BUILD_DIR}/*.c"',
+        )
+    )
+
+    config = load_config(write_config(workspace, text))
+
+    assert config.projects[0].analyzed_configuration.name == "CPU1_RAM"

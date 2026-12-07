@@ -38,6 +38,8 @@ VENDOR = (
 )
 # Workers stay few: the corpus run keeps every core of a laptop busy otherwise.
 WORKERS = "3"
+# The first build configuration of every corpus project; each project has exactly one of them.
+ANALYZED_CONFIGURATIONS = ("CPU1_RAM", "CPU2_RAM", "CM_RAM", "FLASH")
 SCHEMA_LINE = "schema_version = 1\n"
 MISSING_HEADER = re.compile(r"'([^']+)' file not found")
 
@@ -86,8 +88,12 @@ def test_corpus_is_fetched() -> None:
 
 def write_config(spec: str, config_path: Path, capsys: pytest.CaptureFixture[str]) -> int:
     """Import the example with ``init`` and make only the shared SDK code vendor code."""
+    analyzed = [item for name in ANALYZED_CONFIGURATIONS for item in ("--configuration", name)]
     exit_code = main(
-        ["init", "--from-ccs", str(CORPUS / spec), "--output", str(config_path), "--force"]
+        [
+            *("init", "--from-ccs", str(CORPUS / spec), "--output", str(config_path), "--force"),
+            *analyzed,
+        ]
     )
     capsys.readouterr()
     vendor = ", ".join(f'"{pattern}"' for pattern in VENDOR)

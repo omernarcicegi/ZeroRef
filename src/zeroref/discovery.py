@@ -135,19 +135,19 @@ def _project_files(
 def _project_jobs(
     project: ProjectConfig, files: Sequence[SourceFile], walked_paths: Mapping[Path, Path]
 ) -> list[CompileJob]:
+    configuration = project.analyzed_configuration
+    exclude = _compile_all(configuration.exclude)
+    build_directory = project.root / configuration.name
     jobs: list[CompileJob] = []
-    for configuration in project.configurations:
-        exclude = _compile_all(configuration.exclude)
-        build_directory = project.root / configuration.name
-        for file in files:
-            if file.kind not in _COMPILED_KINDS:
-                continue
-            if file.role is FileRole.GENERATED and not file.path.is_relative_to(build_directory):
-                continue
-            if _is_excluded(exclude, file.path, walked_paths[file.path], project.root):
-                continue
-            core = Core.CLA if file.kind is FileKind.CLA_SOURCE else configuration.core
-            jobs.append(CompileJob(project.name, configuration, file.path, core))
+    for file in files:
+        if file.kind not in _COMPILED_KINDS:
+            continue
+        if file.role is FileRole.GENERATED and not file.path.is_relative_to(build_directory):
+            continue
+        if _is_excluded(exclude, file.path, walked_paths[file.path], project.root):
+            continue
+        core = Core.CLA if file.kind is FileKind.CLA_SOURCE else configuration.core
+        jobs.append(CompileJob(project.name, configuration, file.path, core))
     return jobs
 
 
@@ -181,9 +181,8 @@ def _candidate_paths(project: ProjectConfig) -> dict[Path, Path]:
     for pattern in project.sources:
         if is_absolute_pattern(pattern):
             found.extend(_absolute_matches(pattern, skip_build_output))
-    for configuration in project.configurations:
-        sysconfig_output = project.root / configuration.name / _SYSCONFIG_DIRECTORY
-        found.extend(walk_files(sysconfig_output, None, lambda _directory: False))
+    sysconfig_output = project.root / project.analyzed_configuration.name / _SYSCONFIG_DIRECTORY
+    found.extend(walk_files(sysconfig_output, None, lambda _directory: False))
     candidates: dict[Path, Path] = {}
     for path in found:
         candidates.setdefault(path.resolve(), path)

@@ -33,6 +33,8 @@ _PARENT_SEGMENT = ".."
 # Variable lookup chains name the table each value came from.
 _PROJECT_TABLE = "project"
 _WORKSPACE_TABLE = "workspace"
+_NAME_FIELD = "name"
+_BUILD_FOLDER_MARK = "\x00build-folder"
 
 
 def load_config(path: Path) -> WorkspaceConfig:
@@ -80,6 +82,42 @@ def _validate(data: dict[str, Any], path: Path) -> WorkspaceConfig:
 
 def _problem_list(heading: str, problems: list[str]) -> str:
     return "\n".join([heading, *(f"  {problem}" for problem in problems)])
+
+
+def _differing_fields(
+    configurations: tuple[BuildConfiguration, ...], project_root: Path
+) -> list[str]:
+    """The settings, other than the name, in which the configurations differ.
+
+    Each configuration builds in its own folder, so paths into that folder are
+    compared by where they are inside it.
+    """
+    fields = [name for name in BuildConfiguration.model_fields if name != _NAME_FIELD]
+    comparable = [
+        {
+            name: _in_build_folder(getattr(configuration, name), project_root / configuration.name)
+            for name in fields
+        }
+        for configuration in configurations
+    ]
+    return [
+        name for name in fields if any(item[name] != comparable[0][name] for item in comparable)
+    ]
+
+
+def _in_build_folder(value: object, build_folder: Path) -> object:
+    """``value`` with its paths into ``build_folder`` written relative to it."""
+    if isinstance(value, tuple):
+        return tuple(_in_build_folder(item, build_folder) for item in value)
+    if isinstance(value, Path) and value.is_relative_to(build_folder):
+        return (_BUILD_FOLDER_MARK, value.relative_to(build_folder).as_posix())
+    if not isinstance(value, str):
+        return value
+    # A pattern or option names the folder as text, maybe escaped for a glob; a
+    # folder that only starts with the same name is another folder.
+    forms = {str(build_folder), build_folder.as_posix(), escape_glob(build_folder.as_posix())}
+    alternatives = "|".join(re.escape(form) for form in sorted(forms, key=len, reverse=True))
+    return re.sub(f"(?:{alternatives})(?=[/\\\\]|$)", _BUILD_FOLDER_MARK, value)
 
 
 def _cycle_error(chain: tuple[str, ...], name: str, where: str) -> ConfigError:
@@ -170,6 +208,8 @@ class _Resolver:
             self._configuration(f"{where}.configurations[{index}]", configuration, root, scope)
             for index, configuration in enumerate(project.configurations)
         )
+        if project.configuration is None:
+            self._check_alike(where, project.name, configurations, root)
         return project.model_copy(
             update={
                 "root": root,
@@ -206,6 +246,24 @@ class _Resolver:
                 ),
                 "extra_args": self._texts(configuration.extra_args, scope, f"{where}.extra_args"),
             }
+        )
+
+    def _check_alike(
+        self,
+        where: str,
+        project: str,
+        configurations: tuple[BuildConfiguration, ...],
+        project_root: Path,
+    ) -> None:
+        """Without a choice, only configurations that build alike can stand for each other."""
+        differing = _differing_fields(configurations, project_root)
+        if not differing:
+            return
+        names = ", ".join(configuration.name for configuration in configurations)
+        self._problems.append(
+            f"{where}: the build configurations of {project} differ in {', '.join(differing)} "
+            f"({names}); choose the one to analyze with a line "
+            f'configuration = "{configurations[0].name}" under [[projects]]'
         )
 
     def _texts(self, texts: tuple[str, ...], scope: _Scope, where: str) -> tuple[str, ...]:

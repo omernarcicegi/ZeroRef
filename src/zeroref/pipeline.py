@@ -58,7 +58,7 @@ def run_analysis(
         result=analyze(index, AnalysisPolicy.from_config(config, report_scope=scope)),
         summary=RunSummary(
             projects=len(config.projects),
-            configurations=sum(len(project.configurations) for project in config.projects),
+            configurations=len(config.projects),  # one analyzed configuration each
             translation_units=len(sources.jobs),
         ),
         unknown_keep_rules=tuple(_unknown_keep_rules(index, sources)),

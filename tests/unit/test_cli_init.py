@@ -30,12 +30,53 @@ def workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 def test_init_writes_a_workspace_with_every_project(
     workspace: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    exit_code = main(["init", "--from-ccs", "cpu1_app", "cm_app"])
+    exit_code = main(["init", "--from-ccs", "cpu1_app", "cm_app", "--configuration", "CPU1_FLASH"])
 
     config = load_config(workspace / "zeroref.toml")
     assert exit_code == ExitCode.OK
-    assert [project.name for project in config.projects] == ["cpu1_app", "cm_app"]
+    assert [project.analyzed_configuration.name for project in config.projects] == [
+        "CPU1_FLASH",
+        "CM_RAM",
+    ]
     assert "2 projects and 3 build configurations" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("names", "message"),
+    [
+        (
+            (),
+            "cpu1_app: its build configurations differ (CPU1_RAM, CPU1_FLASH); choose the one "
+            "to analyze with --configuration NAME",
+        ),
+        (
+            ("CPU1_RAM", "CPU1_FLASH"),
+            "cpu1_app: more than one --configuration names one of its "
+            "build configurations (CPU1_RAM, CPU1_FLASH)",
+        ),
+        (("CPU1_FLSH",), "cpu1_app: its build configurations differ (CPU1_RAM, CPU1_FLASH)"),
+    ],
+    ids=["none", "two", "a typo"],
+)
+def test_init_needs_one_configuration_to_analyze_when_they_differ(
+    workspace: Path, capsys: pytest.CaptureFixture[str], names: tuple[str, ...], message: str
+) -> None:
+    options = [item for name in names for item in ("--configuration", name)]
+
+    exit_code = main(["init", "--from-ccs", "cpu1_app", *options])
+
+    assert exit_code == ExitCode.ERROR
+    assert message in capsys.readouterr().err
+    assert not (workspace / "zeroref.toml").exists()
+
+
+def test_a_configuration_is_only_chosen_from_ccs_projects(
+    workspace: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    exit_code = main(["init", "--configuration", "Debug"])
+
+    assert exit_code == ExitCode.ERROR
+    assert "--configuration is only used with --from-ccs" in capsys.readouterr().err
 
 
 def test_init_prints_import_warnings(workspace: Path, capsys: pytest.CaptureFixture[str]) -> None:

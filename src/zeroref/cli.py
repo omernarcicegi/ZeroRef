@@ -20,7 +20,7 @@ from zeroref.analysis.rules import (
     report_scope,
 )
 from zeroref.baseline import load_baseline, split_new, write_baseline
-from zeroref.config.ccs_import import import_ccs_projects
+from zeroref.config.ccs_import import ConfigurationChooser, import_ccs_projects
 from zeroref.config.ccs_render import SOURCE_TREE_HEADER, render_config_toml
 from zeroref.config.loader import CONFIG_FILE_NAME, load_config
 from zeroref.config.products import (
@@ -117,6 +117,15 @@ def build_parser() -> argparse.ArgumentParser:
         help="with --from-ccs, also search this folder for TI products such as C2000Ware, "
         "before the default ones (C:\\ti on Windows, ~/ti and /Applications/ti elsewhere); "
         "can be given more than once",
+    )
+    init.add_argument(
+        "--configuration",
+        dest="configurations",
+        action="append",
+        default=[],
+        metavar="NAME",
+        help="with --from-ccs, the build configuration to analyze of a project whose "
+        "configurations differ; can be given once for each such project",
     )
     init.add_argument("--force", action="store_true", help="overwrite an existing file")
     _add_analyze_parser(commands)
@@ -256,6 +265,8 @@ def init_workspace(args: argparse.Namespace) -> int:
     """Write a configuration for CCS projects or the source tree and report what needs attention."""
     if args.product_roots and not args.ccs_paths:
         raise ConfigError("--product-root is only used with --from-ccs")
+    if args.configurations and not args.ccs_paths:
+        raise ConfigError("--configuration is only used with --from-ccs")
     for root in args.product_roots:
         if not is_folder(root):
             raise ConfigError(f"--product-root {root} is not a folder")
@@ -264,8 +275,11 @@ def init_workspace(args: argparse.Namespace) -> int:
         raise ConfigError(f"{output} already exists; use --force to overwrite it")
     if args.ccs_paths:
         installed = _installed_products(args.product_roots)
+        choose = _configuration_chooser(args.configurations)
         projects = [
-            project for path in args.ccs_paths for project in import_ccs_projects(path, installed)
+            project
+            for path in args.ccs_paths
+            for project in import_ccs_projects(path, installed, choose=choose)
         ]
         text = render_config_toml(projects, output.parent)
     else:
@@ -290,6 +304,26 @@ def init_workspace(args: argparse.Namespace) -> int:
             f"note: edit the configuration before the first run:\n{error.message}", file=sys.stderr
         )
     return ExitCode.OK
+
+
+def _configuration_chooser(wanted: Sequence[str]) -> ConfigurationChooser:
+    """Pick the configuration that --configuration names among a project's differing ones."""
+
+    def choose(project: str, names: tuple[str, ...]) -> str:
+        named = [name for name in names if name in wanted]
+        if len(named) > 1:
+            raise ConfigError(
+                f"{project}: more than one --configuration names one of its build "
+                f"configurations ({', '.join(named)})"
+            )
+        if named:
+            return named[0]
+        raise ConfigError(
+            f"{project}: its build configurations differ ({', '.join(names)}); "
+            "choose the one to analyze with --configuration NAME"
+        )
+
+    return choose
 
 
 def _installed_products(extra_roots: Sequence[Path]) -> tuple[InstalledProduct, ...]:
