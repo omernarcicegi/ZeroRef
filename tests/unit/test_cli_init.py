@@ -277,3 +277,13 @@ def test_init_product_root_needs_ccs_projects(
     assert exit_code == ExitCode.ERROR
     assert "--product-root" in capsys.readouterr().err
     assert not (plain_tree / "zeroref.toml").exists()
+
+
+def test_init_rejects_a_product_root_that_is_not_a_folder(
+    workspace: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    exit_code = main(["init", "--from-ccs", "cm_app", "--product-root", "missing"])
+
+    assert exit_code == ExitCode.ERROR
+    assert "missing" in capsys.readouterr().err
+    assert not (workspace / "zeroref.toml").exists()

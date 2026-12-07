@@ -19,6 +19,7 @@ from zeroref.config.products import (
     InstalledProduct,
     default_product_roots,
     find_installed_products,
+    is_folder,
 )
 from zeroref.config.schema import WorkspaceConfig
 from zeroref.config.source_init import scan_source_tree
@@ -225,6 +226,9 @@ def init_workspace(args: argparse.Namespace) -> int:
     """Write a configuration for CCS projects or the source tree and report what needs attention."""
     if args.product_roots and not args.ccs_paths:
         raise ConfigError("--product-root is only used with --from-ccs")
+    for root in args.product_roots:
+        if not is_folder(root):
+            raise ConfigError(f"--product-root {root} is not a folder")
     output: Path = (args.output or Path(CONFIG_FILE_NAME)).resolve()
     if output.exists() and not args.force:
         raise ConfigError(f"{output} already exists; use --force to overwrite it")
