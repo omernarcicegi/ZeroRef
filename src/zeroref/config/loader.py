@@ -204,11 +204,14 @@ class _Resolver:
         scope = _Scope(
             {PROJECT_ROOT_VARIABLE: str(root), PROJECT_LOC_VARIABLE: str(root)}, project.variables
         )
+        problems = len(self._problems) + len(self._unresolved)
         configurations = tuple(
             self._configuration(f"{where}.configurations[{index}]", configuration, root, scope)
             for index, configuration in enumerate(project.configurations)
         )
-        if project.configuration is None:
+        # Configurations that failed to expand would differ in what failed.
+        failed = len(self._problems) + len(self._unresolved) > problems
+        if project.configuration is None and not failed:
             self._check_alike(where, project.name, configurations, root)
         return project.model_copy(
             update={

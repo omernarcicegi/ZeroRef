@@ -561,3 +561,14 @@ def test_exclude_patterns_into_each_build_folder_are_alike(workspace: Path) -> N
     config = load_config(write_config(workspace, text))
 
     assert config.projects[0].analyzed_configuration.name == "CPU1_RAM"
+
+
+def test_configurations_that_failed_to_expand_are_not_compared(workspace: Path) -> None:
+    text = TWO_CONFIGURATIONS.replace('"_FLASH"', '"_RAM"').replace(
+        '"cpu1/CPU1_FLASH/generated"', '"cpu1/CPU1_FLASH/generated", "${UNDEFINED_SDK}/inc"'
+    )
+
+    message = load_error(workspace, text)
+
+    assert "UNDEFINED_SDK" in message
+    assert "differ" not in message
