@@ -70,6 +70,13 @@ def test_products_are_found_directly_and_one_folder_deeper(tmp_path: Path) -> No
     )
 
 
+def test_tool_inside_a_product_is_part_of_it(tmp_path: Path) -> None:
+    product = install(tmp_path, "C2000Ware_26_01_00_00")
+    install(product, "kernel", name="FREERTOS Tool", version="0.0.1", metadata="product.json")
+
+    assert [item.root for item in find_installed_products([tmp_path])] == [product]
+
+
 def test_sdk_metadata_wins_over_product_metadata(tmp_path: Path) -> None:
     product = install(tmp_path, "C2000Ware_26_01_00_00")
     (product / ".metadata" / "product.json").write_text(

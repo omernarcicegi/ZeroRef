@@ -61,14 +61,19 @@ def default_product_roots() -> tuple[Path, ...]:
 
 
 def find_installed_products(roots: Iterable[Path]) -> tuple[InstalledProduct, ...]:
-    """Products whose metadata is in a folder of a root or one level deeper."""
+    """Products whose metadata is in a folder of a root or one level deeper.
+
+    A folder inside a product found one level up holds a tool of that product.
+    """
     found: dict[Path, InstalledProduct] = {}
     for root in roots:
         if not root.is_dir():
             continue
         for pattern in _PRODUCT_FOLDERS:
             for folder in root.resolve().glob(pattern):
-                if folder not in found and (product := _read_product(folder)) is not None:
+                if folder in found or folder.parent in found:
+                    continue
+                if (product := _read_product(folder)) is not None:
                     found[folder] = product
     return tuple(sorted(found.values(), key=lambda product: product.root.as_posix()))
 
