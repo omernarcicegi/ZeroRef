@@ -131,7 +131,8 @@ def test_example_analyzes_the_same_way_twice(
     exit_code = main(["analyze", "--config", str(config_path), "--jobs", WORKERS])
     report = capsys.readouterr()
     run = run_analysis(config, workers=int(WORKERS))
-    again = render_text(Report(run.result, config.root, 0, run.unknown_keep_rules), Language.EN)
+    report_again = Report(run.result, config.root, 0, run.unknown_keep_rules)
+    again = render_text(report_again, Language.EN, run.summary.configurations)
 
     assert init == ExitCode.OK
     assert any(sources.role_of(job.main_file) is FileRole.PROJECT for job in sources.jobs), (
