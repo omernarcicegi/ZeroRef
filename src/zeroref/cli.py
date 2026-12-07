@@ -12,7 +12,13 @@ from pathlib import Path
 from typing import NoReturn
 
 from zeroref import __version__
-from zeroref.analysis.rules import WHOLE_WORKSPACE, ReportScope, report_scope
+from zeroref.analysis.rules import (
+    INCLUDE_OPTION,
+    WHOLE_WORKSPACE,
+    ReportScope,
+    ScopePath,
+    report_scope,
+)
 from zeroref.baseline import load_baseline, split_new, write_baseline
 from zeroref.config.ccs_import import import_ccs_projects
 from zeroref.config.ccs_render import SOURCE_TREE_HEADER, render_config_toml
@@ -312,6 +318,7 @@ def analyze_workspace(args: argparse.Namespace) -> int:
     baseline = load_baseline(baseline_path) if baseline_path else None
     scope = report_scope(args.include, args.exclude, Path.cwd())
     run = _run(config, args.jobs, scope)
+    _check_scope_paths(run.empty_scope_paths)
     findings: list[Finding] = list(run.result.findings)
     new, known = split_new(findings, baseline, config.root) if baseline else (findings, [])
     report = Report(
@@ -331,6 +338,16 @@ def analyze_workspace(args: argparse.Namespace) -> int:
         _deliver(render_text(report, lang), args.output, lang)
     failing = {FailOn.ANY: findings, FailOn.NEW: new, FailOn.NONE: []}[fail_on]
     return ExitCode.FINDINGS if failing else ExitCode.OK
+
+
+def _check_scope_paths(empty: Sequence[ScopePath]) -> None:
+    """Fail on an included path without symbols, which would report nothing; warn on others."""
+    message = "{option} {given}: no symbol of the analysis is defined there"
+    for item in empty:
+        if item.option == INCLUDE_OPTION:
+            raise ConfigError(message.format(option=item.option, given=item.given))
+    for item in empty:
+        print(f"warning: {message.format(option=item.option, given=item.given)}", file=sys.stderr)
 
 
 def default_html_report(now: datetime, directory: Path) -> Path:

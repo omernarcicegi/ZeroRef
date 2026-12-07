@@ -165,3 +165,30 @@ def test_a_report_folder_that_cannot_be_made_is_an_error(
     assert exit_code == ExitCode.ERROR
     assert "cannot create" in error
     assert error.rstrip().endswith("[ZR-C006]")
+
+
+def test_an_include_path_without_symbols_is_an_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Reporting nothing would pass a CI gate that a typo in the glob broke.
+    workspace = copy_project("report_scope", tmp_path)
+
+    exit_code = analyze_in(workspace, monkeypatch, "--include", "app/leg*/missing*")
+
+    assert exit_code == ExitCode.ERROR
+    assert "--include app/leg*/missing*: no symbol of the analysis is defined there" in (
+        capsys.readouterr().err
+    )
+
+
+def test_an_exclude_path_without_symbols_is_a_warning(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    workspace = copy_project("report_scope", tmp_path)
+
+    exit_code = analyze_in(workspace, monkeypatch, "--exclude", "lib*")
+
+    output = capsys.readouterr()
+    assert exit_code == ExitCode.FINDINGS
+    assert len(reported(output.out)) == len(["gLegacyUnused", "gAppUnused", "gWrittenInLegacy"])
+    assert "warning: --exclude lib*: no symbol of the analysis is defined there" in output.err

@@ -5,7 +5,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 
 from zeroref.analysis.analyzer import AnalysisResult, analyze
-from zeroref.analysis.rules import WHOLE_WORKSPACE, AnalysisPolicy, ReportScope
+from zeroref.analysis.rules import WHOLE_WORKSPACE, AnalysisPolicy, ReportScope, ScopePath
 from zeroref.config.schema import WorkspaceConfig
 from zeroref.discovery import SourceSet, discover_sources
 from zeroref.errors import ParseSetupError
@@ -26,6 +26,7 @@ class AnalysisRun:
     result: AnalysisResult
     summary: RunSummary
     unknown_keep_rules: tuple[UnknownKeepRule, ...]
+    empty_scope_paths: tuple[ScopePath, ...] = ()  # where no symbol of the analysis is defined
 
 
 def worker_count(requested: int) -> int:
@@ -61,6 +62,9 @@ def run_analysis(
             translation_units=len(sources.jobs),
         ),
         unknown_keep_rules=tuple(_unknown_keep_rules(index, sources)),
+        empty_scope_paths=scope.paths_holding_none(
+            symbol.span.start.path for symbol in index.symbols()
+        ),
     )
 
 

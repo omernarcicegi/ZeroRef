@@ -1,7 +1,8 @@
 """What each rule reports, and which rules a workspace turns on."""
 
 import os
-from collections.abc import Sequence
+import posixpath
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePath
 
@@ -41,15 +42,16 @@ IMPLEMENTED_RULES = frozenset(
 )
 
 
-_INCLUDE_OPTION = "--include"
-_EXCLUDE_OPTION = "--exclude"
-_BELOW = "/**"
+INCLUDE_OPTION = "--include"
+EXCLUDE_OPTION = "--exclude"
+_EVERYTHING = "**"
 
 
 @dataclass(frozen=True, slots=True)
 class ScopePath:
     """A path that limits the report, as given and as globs of absolute POSIX paths."""
 
+    option: str
     given: str
     itself: Glob
     below: Glob  # everything inside it
@@ -80,6 +82,15 @@ class ReportScope:
             return False
         return not any(item.covers(posix) for item in self.exclude)
 
+    def paths_holding_none(self, files: Iterable[str]) -> tuple[ScopePath, ...]:
+        """The included and excluded paths that cover none of ``files``."""
+        posix = {PurePath(path).as_posix() for path in files}
+        return tuple(
+            item
+            for item in (*self.include, *self.exclude)
+            if not any(item.covers(path) for path in posix)
+        )
+
 
 WHOLE_WORKSPACE = ReportScope()
 
@@ -87,37 +98,48 @@ WHOLE_WORKSPACE = ReportScope()
 def report_scope(include: Sequence[str], exclude: Sequence[str], base: Path) -> ReportScope:
     """The scope of the paths given to --include and --exclude, relative to ``base``.
 
-    A path names a file or a folder and everything in it. A path with
-    wildcards is a glob; one without must exist, so that a typo is not
-    silently a scope that holds nothing.
+    A path names a file or a folder and everything in it. A path that exists
+    names itself, even with glob characters in it; any other path with
+    wildcards is a glob. A path without wildcards must exist, so that a typo
+    is not silently a scope that holds nothing.
     """
     return ReportScope(
-        tuple(_scope_path(_INCLUDE_OPTION, given, base) for given in include),
-        tuple(_scope_path(_EXCLUDE_OPTION, given, base) for given in exclude),
+        tuple(_scope_path(INCLUDE_OPTION, given, base) for given in include),
+        tuple(_scope_path(EXCLUDE_OPTION, given, base) for given in exclude),
     )
 
 
 def _scope_path(option: str, given: str, base: Path) -> ScopePath:
     if not given:
         raise ConfigError(f"{option} needs a path")
-    if has_wildcards(given):
-        text = given.replace(os.sep, "/").rstrip("/")
-        if not is_absolute_pattern(text):
-            text = f"{escape_glob(base.as_posix())}/{text}"
-        # Facts hold real paths, so the folders before the first wildcard are resolved.
-        prefix, rest = split_static_prefix(text)
-        pattern = escape_glob(Path(prefix).resolve().as_posix())
-        if rest:
-            pattern = f"{pattern}/{rest}"
+    path = base / given
+    if path.exists():
+        pattern = escape_glob(path.resolve().as_posix())
+    elif has_wildcards(given):
+        pattern = _glob_pattern(given, base)
     else:
-        path = (base / given).resolve()
-        if not path.exists():
-            raise ConfigError(f"{option} {given}: no such file or folder")
-        pattern = escape_glob(path.as_posix())
+        raise ConfigError(f"{option} {given}: no such file or folder")
     try:
-        return ScopePath(given, compile_glob(pattern), compile_glob(f"{pattern}{_BELOW}"))
+        return ScopePath(
+            option, given, compile_glob(pattern), compile_glob(_joined(pattern, _EVERYTHING))
+        )
     except GlobError as error:
         raise ConfigError(f"{option} {given}: {error}") from error
+
+
+def _glob_pattern(given: str, base: Path) -> str:
+    text = given.replace(os.sep, "/")
+    if not is_absolute_pattern(text):
+        text = f"{escape_glob(base.as_posix())}/{text}"
+    # Facts hold real paths: no ".." in them, and the folders before the first wildcard resolved.
+    prefix, rest = split_static_prefix(posixpath.normpath(text))
+    resolved = escape_glob(Path(prefix).resolve().as_posix())
+    return _joined(resolved, rest) if rest else resolved
+
+
+def _joined(folder: str, rest: str) -> str:
+    """``rest`` below ``folder``, which ends in a slash only when it is a root."""
+    return f"{folder.rstrip('/')}/{rest}"
 
 
 @dataclass(frozen=True, slots=True)
