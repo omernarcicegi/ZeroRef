@@ -103,7 +103,7 @@ def test_findings_are_written_like_compiler_warnings(ws: Workspace) -> None:
         "[write-only-member]\n"
         "main.c:2:32: note: 'b' is written here\n"
         "\n"
-        "findings: 2 (automatic: 2, manual: 0, uncertain: 0)\n"
+        "findings: 2 (certain: 2, uncertain: 0)\n"
     )
 
 
@@ -116,7 +116,7 @@ def test_turkish_report_keeps_rule_ids_and_compiler_keywords(ws: Workspace) -> N
         "[write-only-member]",
         "main.c:2:32: note: 'b' burada yazılıyor",
         "",
-        "bulgular: 2 (otomatik: 2, elle: 0, belirsiz: 0)",
+        "bulgular: 2 (kesin: 2, belirsiz: 0)",
     ]
 
 
@@ -128,11 +128,19 @@ def test_static_variables_have_their_own_message(ws: Workspace) -> None:
     assert "static variable 'hidden' is never used [unused-static]" in text
 
 
-def test_manual_findings_name_their_reasons(ws: Workspace) -> None:
+def test_risks_are_noted_after_the_rule_and_keep_a_finding_certain(ws: Workspace) -> None:
     text = render(ws, unit(ws, unused_attributes=(SymbolAttribute.VOLATILE,)))
 
-    assert text.splitlines()[0].endswith("[unused-global] [manual: volatile]")
-    assert text.splitlines()[-1] == "findings: 2 (automatic: 1, manual: 1, uncertain: 0)"
+    assert text.splitlines()[0].endswith("[unused-global] [risk: volatile]")
+    assert text.splitlines()[-1] == "findings: 2 (certain: 2, uncertain: 0)"
+
+
+def test_an_uncertain_finding_names_its_reasons_before_its_risks(ws: Workspace) -> None:
+    problems = (UnitProblem(PROJECT, "Debug", ws.path("other.c"), (), "file is locked"),)
+
+    text = render(ws, unit(ws, unused_attributes=(SymbolAttribute.VOLATILE,)), problems=problems)
+
+    assert text.splitlines()[2].endswith("[unused-global] [uncertain: degraded] [risk: volatile]")
 
 
 def test_degraded_report_starts_with_the_parse_errors(ws: Workspace) -> None:
@@ -158,7 +166,7 @@ def test_degraded_report_starts_with_the_parse_errors(ws: Workspace) -> None:
         "warning: analysis is DEGRADED: translation units not fully parsed: 3; "
         "every finding is uncertain",
         "main.c:3:5: warning: global variable 'unusedGlobal' is never used [unused-global] "
-        "[uncertain] [manual: degraded]",
+        "[uncertain: degraded]",
     ]
 
 
@@ -188,14 +196,14 @@ def test_symbols_that_could_not_be_evaluated_are_notes_after_the_findings(
 
     assert lines[-6:] == [
         "main.c:4:12: warning: static variable 'hidden' is never used [unused-static] "
-        "[uncertain] [manual: degraded]",
+        "[uncertain: degraded]",
         "main.c:3:5: note: global variable 'unusedGlobal' could not be evaluated: "
         "code that may use it has an error [unused-global]",
         "task.c:1:19: note: 'unusedGlobal' may be used here, in code with an error",
         "regs.h:1:22: note: member 'a' of 'myType_t' could not be evaluated: "
         "its declaration has an error, such as an unknown type [unused-member]",
         "",
-        "findings: 1 (automatic: 0, manual: 1, uncertain: 1); not evaluated: 2",
+        "findings: 1 (certain: 0, uncertain: 1); not evaluated: 2",
     ]
 
 

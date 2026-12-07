@@ -10,20 +10,20 @@
 typedef struct
 {
     uint16_t control;
-    uint16_t status;        /* zr-expect: write-only-member manual */
+    uint16_t status;        /* zr-expect: write-only-member risk */
 } Regs_t;
 
 typedef struct
 {
     void (*run)(void);
     uint16_t periodMs;
-    uint16_t priority;      /* zr-expect: write-only-member manual */
+    uint16_t priority;      /* zr-expect: write-only-member risk */
 } Task_t;
 
 typedef struct
 {
     uint16_t magic;
-    uint16_t length;        /* zr-expect: write-only-member manual */
+    uint16_t length;        /* zr-expect: write-only-member risk */
     uint16_t crc;           /* only its offset is taken */
 } Header_t;
 

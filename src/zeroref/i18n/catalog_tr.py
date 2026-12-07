@@ -28,9 +28,7 @@ MESSAGES = {
         "analiz KISITLI (DEGRADED): tam ayrıştırılamayan derleme birimi sayısı: {count}; "
         "tüm bulgular belirsiz"
     ),
-    MessageKey.SUMMARY: (
-        "bulgular: {total} (otomatik: {auto}, elle: {manual}, belirsiz: {uncertain})"
-    ),
+    MessageKey.SUMMARY: "bulgular: {total} (kesin: {certain}, belirsiz: {uncertain})",
     MessageKey.NO_FINDINGS: "bulgu yok",
     MessageKey.BASELINE_HIDDEN: "baseline'da kayıtlı olduğu için gizlenen bulgular: {count}",
     MessageKey.REPORT_SCOPE: "rapor kapsamı: {parts}",
@@ -56,7 +54,6 @@ MESSAGES = {
     MessageKey.THEME_LIGHT: "Açık tema",
     MessageKey.CERTAIN: "kesin",
     MessageKey.UNCERTAIN: "belirsiz",
-    MessageKey.AUTOMATIC: "otomatik",
-    MessageKey.MANUAL: "elle",
+    MessageKey.RISK: "risk",
     MessageKey.WRITES: "Yazıldığı yerler",
 }

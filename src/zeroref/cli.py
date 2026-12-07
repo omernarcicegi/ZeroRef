@@ -73,7 +73,7 @@ class FailOn(StrEnum):
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog=PROGRAM_NAME,
-        description="Find and remove unused and write-only symbols in TI C2000 C code.",
+        description="Find and report unused and write-only symbols in TI C2000 C code.",
     )
     parser.add_argument("--version", action="version", version=f"{PROGRAM_NAME} {__version__}")
     parser.add_argument("--debug", action="store_true", help=_DEBUG_HELP)

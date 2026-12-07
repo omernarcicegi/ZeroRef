@@ -8,7 +8,6 @@ from zeroref.model import (
     Confidence,
     DiagnosticSeverity,
     Finding,
-    Fixability,
     LayoutReason,
     LayoutSignal,
     ParseDiagnostic,
@@ -75,8 +74,6 @@ FINDING = Finding(
     confidence=Confidence.UNCERTAIN,
     uncertainty=(Uncertainty.INACTIVE_MENTION,),
     risks=(RiskTag(RiskKind.LAYOUT_SENSITIVE, LayoutReason.VOLATILE), RiskTag(RiskKind.IN_MACRO)),
-    fixability=Fixability.MANUAL,
-    manual_reasons=("layout-sensitive",),
     related=(SPAN,),
 )
 VALUES = [

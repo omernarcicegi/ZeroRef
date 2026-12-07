@@ -141,11 +141,6 @@ class RiskKind(StrEnum):
     PUBLIC_API = "public-api"
 
 
-class Fixability(StrEnum):
-    AUTO = "auto"
-    MANUAL = "manual"
-
-
 @dataclass(frozen=True, slots=True)
 class SourcePos:
     path: str  # normcase(realpath)
@@ -290,8 +285,6 @@ class Finding:
     confidence: Confidence
     uncertainty: tuple[Uncertainty, ...]
     risks: tuple[RiskTag, ...]
-    fixability: Fixability
-    manual_reasons: tuple[str, ...]
     related: tuple[SourceSpan, ...]  # the writes of a write-only symbol
 
 

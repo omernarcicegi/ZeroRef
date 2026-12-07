@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from tests.integration.test_pipeline import workspace
-from zeroref.model import Confidence, Fixability, RuleId
+from zeroref.model import Confidence, RuleId
 from zeroref.pipeline import run_analysis
 
 HEADER = """\
@@ -36,15 +36,15 @@ typedef union {
 } Nested;
 """
 
-FindingOutcome = tuple[RuleId, Confidence, Fixability]
+FindingOutcome = tuple[RuleId, Confidence]
 
 
 def outcome(tmp_path: Path, body: str) -> dict[str, FindingOutcome]:
-    """Rule, confidence and fixability of each finding, by qualified name."""
+    """Rule and confidence of each finding, by qualified name."""
     files = {"types.h": HEADER, "main.c": f'#include "types.h"\n{body}'}
     run = run_analysis(workspace(tmp_path, files), workers=1)
     return {
-        finding.symbol.qualified_name: (finding.rule, finding.confidence, finding.fixability)
+        finding.symbol.qualified_name: (finding.rule, finding.confidence)
         for finding in run.result.findings
     }
 
@@ -171,7 +171,7 @@ NOT_READ_THROUGH_ANOTHER_MEMBER = {
 def test_member_not_read_through_another_member_stays_certain(
     tmp_path: Path, member: str, body: str
 ) -> None:
-    rule, confidence, _ = outcome(tmp_path, body)[member]
+    rule, confidence = outcome(tmp_path, body)[member]
 
     assert (rule, confidence) == (RuleId.WRITE_ONLY_MEMBER, Confidence.CERTAIN)
 

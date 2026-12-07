@@ -48,6 +48,5 @@ class MessageKey(StrEnum):
     THEME_LIGHT = "theme_light"
     CERTAIN = "certain"
     UNCERTAIN = "uncertain"
-    AUTOMATIC = "automatic"
-    MANUAL = "manual"
+    RISK = "risk"
     WRITES = "writes"

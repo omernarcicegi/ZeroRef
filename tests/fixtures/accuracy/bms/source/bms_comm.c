@@ -12,7 +12,7 @@ uint16_t gRxCount, gRxErrors;       /* zr-expect: write-only-global(gRxErrors) *
 uint16_t gDebugLevel;               /* zr-expect: write-only-global */
 uint16_t gUnusedFlag;               /* zr-expect: unused-global */
 uint16_t gTrace[8];                 /* zr-expect: write-only-global uncertain */
-volatile uint16_t gTxBusy;          /* zr-expect: write-only-global manual */
+volatile uint16_t gTxBusy;          /* zr-expect: write-only-global risk */
 uint16_t gMode;                     /* only written inside a macro use */
 uint16_t gKeepMe;                   /* zeroref:keep */
 uint16_t gTraceLevel;               /* zr-expect: write-only-global uncertain */

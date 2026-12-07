@@ -67,7 +67,7 @@ Beklenen çıktı:
 ```text
 main.c:1:5: warning: 'unusedGlobal' global değişkeni hiç kullanılmıyor [unused-global]
 
-bulgular: 1 (otomatik: 1, elle: 0, belirsiz: 0)
+bulgular: 1 (kesin: 1, belirsiz: 0)
 ```
 
 Bu çıktıyı görüyorsanız kurulum tamamdır.
@@ -110,7 +110,7 @@ Daha önce oluşturulmuş bir `zeroref.toml` bu aramadan yararlanmaz. Dosyayı `
 zeroref analyze --lang tr
 ```
 
-Her bulgu, derleyici uyarısı biçiminde tek bir satırdır. Son satır özettir: `bulgular: N (otomatik: …, elle: …, belirsiz: …)`.
+Her bulgu, derleyici uyarısı biçiminde tek bir satırdır. Son satır özettir: `bulgular: N (kesin: …, belirsiz: …)`.
 
 **Adım 4: İsterseniz HTML rapor üretin.**
 
@@ -127,17 +127,35 @@ HTML rapor, her bulgunun yanında ilgili kaynak kod satırlarını da gösterir.
 
 ## Raporu okuma
 
-Her bulgu, satırın sonundaki etiketlere göre üç gruptan birine girer:
+ZeroRef yalnızca raporlar; koddan hiçbir şey silmez. Her bulgu kesin ya da belirsizdir:
 
 | Özetteki ad | Satırdaki etiket | Anlamı |
 | --- | --- | --- |
-| otomatik | etiket yok | Bulgu kesin; kaldırılması güvenli türden |
-| elle | `[manual: <neden>]` | Bulgu kesin ama kaldırmadan önce bakılmalı; nedeni etikette yazar |
-| belirsiz | `[uncertain]` | Araç emin değil, kaynaktan kontrol edilmeli. Belirsiz bulgular özetteki "elle" sayısına da dahildir. |
+| kesin | `[uncertain: …]` yok | Analiz edilen kodda sembolü kullanan yer yok. |
+| belirsiz | `[uncertain: <neden>]` | Analiz edilmeyen bir kod sembolü kullanıyor olabilir; kaynaktan kontrol edilmeli. |
+
+Belirsizliğin nedenleri:
+
+| Neden | Anlamı |
+| --- | --- |
+| `inactive-mention` | Sembol derlenmeyen kodda geçiyor: atlanan bir `#ifdef` dalında ya da analiz edilmeyen configuration'ın kodunda. |
+| `degraded` | Analiz kısıtlı; bazı dosyalar tam ayrıştırılamadı (aşağıya bakın). |
+| `macro-generated` | Sembol bir makronun içinde tanımlanmış; adı makroyla üretildiği için kullanıldığı her yer görülemeyebilir. |
+
+**Risk etiketi:** `[risk: <etiket>]`, bulgunun kesin ya da belirsiz olmasını değiştirmez. Sembolü kaldırmaya karar verirseniz önce neye bakmanız gerektiğini söyler:
+
+| Etiket | Anlamı |
+| --- | --- |
+| `layout-sensitive(<neden>)` | Sembolün bellekteki yeri ya da düzeni önemli. Bir struct üyesini kaldırmak diğer üyelerin yerini değiştirebilir. Parantez içindeki neden bunun nedenini söyler, örneğin `union`, `bitfield`, `volatile` ya da `pointer-cast`. `section`, değişkenin ya da struct'ın `#pragma DATA_SECTION` ile belirli bir bellek bölümüne yerleştirildiği anlamına gelir; global değişkenlerde de görülür. |
+| `volatile` | Değişkeni donanım ya da bir kesme okuyor olabilir. |
+| `brace-elision`, `in-macro` | Struct sırayla verilen değerlerle başlatılıyor; üyeyi kaldırırsanız bu değerleri de düzeltmeniz gerekir. |
+| `public-api` | Sembol, `zeroref.toml` dosyasındaki `public_api` ayarına giren bir dosyada; başka projeler kullanıyor olabilir. |
+
+HTML raporda aynı bilgiler bulgunun başlığındaki etiketlerdedir; "Güven" ve "Risk" filtreleriyle bulgular seçilebilir.
 
 **Kısıtlı analiz uyarısı:** Çıktıda `analiz KISITLI (DEGRADED)` satırı varsa bazı dosyalar tam ayrıştırılamamıştır ve bütün bulgular belirsiz sayılır. Nedeni neredeyse her zaman eksik bir header'dır. Çözümü "Sorun çıkarsa" bölümündedir.
 
-**Analiz edilen configuration:** Birden çok configuration'ı olan bir projede özet satırından önce `projem derleme konfigürasyonu: CPU1_FLASH (analiz edilmeyen: CPU1_RAM)` gibi bir satır yer alır. HTML raporda aynı bilgi başlıktaki "Derleme konfigürasyonları" satırındadır. Analiz edilmeyen configuration'ın kodu derlenmez. Yalnızca orada okunan bir değişken, örneğin bir `#ifdef _RAM` bloğunda, yalnızca CPU1_RAM'in derlediği bir dosyada ya da yalnızca böyle bir dosyanın include ettiği bir header'da okunan, "kullanılmıyor" diye `[uncertain]` etiketiyle raporlanır. Böyle bir bulguyu kontrol ederken diğer configuration'ı da düşünün.
+**Analiz edilen configuration:** Birden çok configuration'ı olan bir projede özet satırından önce `projem derleme konfigürasyonu: CPU1_FLASH (analiz edilmeyen: CPU1_RAM)` gibi bir satır yer alır. HTML raporda aynı bilgi başlıktaki "Derleme konfigürasyonları" satırındadır. Analiz edilmeyen configuration'ın kodu derlenmez. Yalnızca orada okunan bir değişken, örneğin bir `#ifdef _RAM` bloğunda, yalnızca CPU1_RAM'in derlediği bir dosyada ya da yalnızca böyle bir dosyanın include ettiği bir header'da okunan, "kullanılmıyor" diye `[uncertain: inactive-mention]` etiketiyle raporlanır. Böyle bir bulguyu kontrol ederken diğer configuration'ı da düşünün.
 
 **Değerlendirilemeyen semboller:** Ayrıştırma hatası olan bir dosyada ZeroRef iki tür kodu göremez: hatalı satırları ve türü tanınmayan alanların bütün kullanımlarını. Türün tanınmaması, örneğin `Uint16`'yı tanımlayan header bulunamadığında olur. Kullanımı bu yüzden görünmüyor olabilecek bir sembol bulgu olarak yazılmaz. Bulgulardan sonra bir `note:` satırında "değerlendirilemedi" diye listelenir:
 

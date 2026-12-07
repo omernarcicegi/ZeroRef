@@ -1,8 +1,9 @@
 """Findings of unused and write-only symbols in a ``SymbolIndex``.
 
-The analysis is conservative: anything that may read a symbol keeps it, and
-anything that makes removing it risky marks the finding for manual review. A
-symbol whose uses a parse error may hide is set aside rather than reported.
+The analysis is conservative: anything that may read a symbol keeps it. A
+finding is uncertain when code that was not analyzed may use the symbol, and
+names as risks what to look at before removing it. A symbol whose uses a
+parse error may hide is set aside rather than reported.
 """
 
 from collections.abc import Iterable
@@ -14,7 +15,6 @@ from zeroref.model import (
     Confidence,
     FileRole,
     Finding,
-    Fixability,
     LayoutReason,
     Reference,
     RiskKind,
@@ -110,16 +110,12 @@ def _finding(
     writes: tuple[SourceSpan, ...],
 ) -> Finding:
     uncertainty = _uncertainty(index, symbol, declarations)
-    risks = _risks(index, symbol, declarations)
-    manual_reasons = tuple(str(item) for item in (*risks, *uncertainty))
     return Finding(
         rule=rule,
         symbol=symbol,
         confidence=Confidence.UNCERTAIN if uncertainty else Confidence.CERTAIN,
         uncertainty=uncertainty,
-        risks=risks,
-        fixability=Fixability.MANUAL if manual_reasons else Fixability.AUTO,
-        manual_reasons=manual_reasons,
+        risks=_risks(index, symbol, declarations),
         related=writes,
     )
 

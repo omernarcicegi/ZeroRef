@@ -28,9 +28,7 @@ MESSAGES = {
         "analysis is DEGRADED: translation units not fully parsed: {count}; "
         "every finding is uncertain"
     ),
-    MessageKey.SUMMARY: (
-        "findings: {total} (automatic: {auto}, manual: {manual}, uncertain: {uncertain})"
-    ),
+    MessageKey.SUMMARY: "findings: {total} (certain: {certain}, uncertain: {uncertain})",
     MessageKey.NO_FINDINGS: "no findings",
     MessageKey.BASELINE_HIDDEN: "known findings hidden by the baseline: {count}",
     MessageKey.REPORT_SCOPE: "report scope: {parts}",
@@ -56,7 +54,6 @@ MESSAGES = {
     MessageKey.THEME_LIGHT: "Light theme",
     MessageKey.CERTAIN: "certain",
     MessageKey.UNCERTAIN: "uncertain",
-    MessageKey.AUTOMATIC: "automatic",
-    MessageKey.MANUAL: "manual",
+    MessageKey.RISK: "risk",
     MessageKey.WRITES: "Written at",
 }

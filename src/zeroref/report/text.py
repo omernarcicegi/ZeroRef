@@ -4,10 +4,10 @@ Only message text is translated: the "warning", "error" and "note" keywords
 and the rule ids stay as they are, so tools parse reports in every language.
 """
 
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 
 from zeroref.i18n import MessageKey, translate
-from zeroref.model import Confidence, Finding, Fixability, Language
+from zeroref.model import Confidence, Finding, Language
 from zeroref.report import (
     NOTE,
     WARNING,
@@ -22,6 +22,9 @@ from zeroref.report import (
     summary_lines,
     unevaluated_lines,
 )
+
+# Like the rule ids, the notes after a finding stay in English for tools to parse.
+_RISK = "risk"
 
 
 def render_text(
@@ -57,12 +60,16 @@ def render_text(
 
 def _finding_lines(finding: Finding, paths: PathFormatter, lang: Language) -> Iterator[str]:
     tags = [f"[{finding.rule}]"]
-    if finding.confidence is Confidence.UNCERTAIN:
-        tags.append(f"[{Confidence.UNCERTAIN}]")
-    if finding.fixability is Fixability.MANUAL:
-        tags.append(f"[{Fixability.MANUAL}: {', '.join(finding.manual_reasons)}]")
+    if finding.uncertainty:
+        tags.append(f"[{Confidence.UNCERTAIN}: {_listed(finding.uncertainty)}]")
+    if finding.risks:
+        tags.append(f"[{_RISK}: {_listed(finding.risks)}]")
     message = finding_message(finding, lang)
     yield f"{location(finding.symbol.span.start, paths)}: {WARNING}: {message} {' '.join(tags)}"
     note = translate(MessageKey.WRITTEN_HERE, lang, name=finding.symbol.name)
     for span in finding.related:
         yield f"{location(span.start, paths)}: {NOTE}: {note}"
+
+
+def _listed(items: Iterable[object]) -> str:
+    return ", ".join(str(item) for item in items)
