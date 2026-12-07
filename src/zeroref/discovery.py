@@ -145,11 +145,11 @@ def _project_jobs(
     """The jobs of the analyzed configuration, and the sources only other ones compile."""
     configuration = project.analyzed_configuration
     build_directory = project.root / configuration.name
-    others = [
-        _compile_all(item.exclude)
-        for item in project.configurations
-        if item.name != configuration.name
+    other_configurations = [
+        item for item in project.configurations if item.name != configuration.name
     ]
+    others = [_compile_all(item.exclude) for item in other_configurations]
+    other_build_directories = [project.root / item.name for item in other_configurations]
     exclude = _compile_all(configuration.exclude)
     jobs: list[CompileJob] = []
     unbuilt: list[Path] = []
@@ -157,6 +157,8 @@ def _project_jobs(
         if file.kind not in _COMPILED_KINDS:
             continue
         if file.role is FileRole.GENERATED and not file.path.is_relative_to(build_directory):
+            if any(file.path.is_relative_to(other) for other in other_build_directories):
+                unbuilt.append(file.path)
             continue
         walked = walked_paths[file.path]
         if not _is_excluded(exclude, file.path, walked, project.root):
@@ -197,8 +199,9 @@ def _candidate_paths(project: ProjectConfig) -> dict[Path, Path]:
     for pattern in project.sources:
         if is_absolute_pattern(pattern):
             found.extend(_absolute_matches(pattern, skip_build_output))
-    sysconfig_output = project.root / project.analyzed_configuration.name / _SYSCONFIG_DIRECTORY
-    found.extend(walk_files(sysconfig_output, None, lambda _directory: False))
+    for configuration in project.configurations:
+        sysconfig_output = project.root / configuration.name / _SYSCONFIG_DIRECTORY
+        found.extend(walk_files(sysconfig_output, None, lambda _directory: False))
     candidates: dict[Path, Path] = {}
     for path in found:
         candidates.setdefault(path.resolve(), path)

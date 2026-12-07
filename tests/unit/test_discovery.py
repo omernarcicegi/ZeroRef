@@ -48,6 +48,10 @@ def relative_files(source_set: SourceSet, workspace: Path) -> dict[str, FileRole
     return {file.path.relative_to(workspace).as_posix(): file.role for file in source_set.files}
 
 
+def relative_paths(paths: tuple[Path, ...], workspace: Path) -> list[str]:
+    return [path.relative_to(workspace).as_posix() for path in paths]
+
+
 def relative_jobs(source_set: SourceSet, workspace: Path) -> list[tuple[str, str, Core]]:
     return [
         (job.configuration.name, job.main_file.relative_to(workspace).as_posix(), job.core)
@@ -129,11 +133,15 @@ def test_build_output_is_skipped_except_sysconfig_output_of_the_analyzed_configu
 
     assert relative_files(source_set, workspace) == {
         "cpu1/CPU1_FLASH/syscfg/board.c": FileRole.GENERATED,
+        "cpu1/CPU1_RAM/syscfg/board.c": FileRole.GENERATED,
         "cpu1/main.c": FileRole.PROJECT,
     }
     assert relative_jobs(source_set, workspace) == [
         ("CPU1_FLASH", "cpu1/CPU1_FLASH/syscfg/board.c", Core.C28X),
         ("CPU1_FLASH", "cpu1/main.c", Core.C28X),
+    ]
+    assert relative_paths(source_set.other_configuration_files, workspace) == [
+        "cpu1/CPU1_RAM/syscfg/board.c"
     ]
 
 
@@ -337,25 +345,24 @@ def test_literal_sources_that_do_not_exist_are_reported(workspace: Path) -> None
     assert source_set.missing_sources == (("cpu1", "lib/missing.c"), ("cpu1", gone))
 
 
-def test_generated_sources_of_another_configuration_are_not_compiled(workspace: Path) -> None:
-    touch(workspace / "cpu1", "main.c", "CPU1_RAM/syscfg/board.c")
-    ram_output = f"{(workspace / 'cpu1/CPU1_RAM/syscfg').as_posix()}/*.c"
-    config = make_config(
-        workspace,
-        configurations=(RAM, FLASH),
-        project={"configuration": "CPU1_FLASH", "sources": ["**", ram_output]},
-    )
+def test_build_output_of_a_project_inside_another_is_neither_built_nor_inactive(
+    workspace: Path,
+) -> None:
+    touch(workspace / "cpu1", "main.c", "lib/Debug/stale.c")
+    projects = [
+        {"name": "cpu1", "root": str(workspace / "cpu1"), "configurations": [RAM]},
+        {
+            "name": "lib",
+            "root": str(workspace / "cpu1/lib"),
+            "configurations": [{"name": "Debug", "core": "c28x"}],
+        },
+    ]
 
-    source_set = discover_sources(config)
+    source_set = discover_sources(make_config(workspace, projects=projects))
 
-    assert relative_files(source_set, workspace)["cpu1/CPU1_RAM/syscfg/board.c"] is (
-        FileRole.GENERATED
-    )
-    assert relative_jobs(source_set, workspace) == [("CPU1_FLASH", "cpu1/main.c", Core.C28X)]
-
-
-def relative_paths(paths: tuple[Path, ...], workspace: Path) -> list[str]:
-    return [path.relative_to(workspace).as_posix() for path in paths]
+    assert relative_files(source_set, workspace)["cpu1/lib/Debug/stale.c"] is FileRole.GENERATED
+    assert relative_jobs(source_set, workspace) == [("CPU1_RAM", "cpu1/main.c", Core.C28X)]
+    assert source_set.other_configuration_files == ()
 
 
 def test_sources_that_only_other_configurations_build_are_listed(workspace: Path) -> None:
