@@ -94,7 +94,7 @@ projem: the build configurations differ. Which one should be analyzed?
 choice [1-2]:
 ```
 
-Numarasını ya da adını yazıp Enter'a basın. Seçim `zeroref.toml` dosyasına `configuration = "CPU1_FLASH"` satırı olarak yazılır; diğer configuration'ı analiz etmek için bu satırdaki adı değiştirmek yeterlidir. Soru sorulmadan seçmek için `--configuration` ekleyin: `zeroref init --from-ccs . --configuration CPU1_FLASH`. Configuration'lar aynı derleniyorsa soru sorulmaz ve ilki analiz edilir.
+Numarasını ya da adını yazıp Enter'a basın. Seçim `zeroref.toml` dosyasına `configuration = "CPU1_FLASH"` satırı olarak yazılır; diğer configuration'ı analiz etmek için bu satırdaki adı değiştirmek yeterlidir. Soru sorulmadan seçmek için `--configuration` ekleyin: `zeroref init --from-ccs . --configuration CPU1_FLASH`. Configuration'lar aynı derleniyorsa soru sorulmaz; ilki, yalnızca biri CCS'te derlenmişse o analiz edilir.
 
 `init`, projenin kullandığı C2000Ware'i CCS'in ürünleri kurduğu `C:\ti` klasöründe ve onun bir alt klasöründe (örneğin `C:\ti\c2000`) arar. Bulduğu her ürün için `found C2000WARE 5.04.00.00 in C:\ti\c2000\C2000Ware_5_04_00_00` gibi bir satır yazar ve C2000Ware klasörünü `zeroref.toml` dosyasına kendisi ekler. Hiçbir ürün bulamazsa `no TI products found in C:\ti` yazar. Bu satırı görürseniz ya da C2000Ware başka bir yerde kuruluysa, kurulu olduğu klasörü ya da onun bir üst klasörünü verin:
 
@@ -137,7 +137,7 @@ Her bulgu, satırın sonundaki etiketlere göre üç gruptan birine girer:
 
 **Kısıtlı analiz uyarısı:** Çıktıda `analiz KISITLI (DEGRADED)` satırı varsa bazı dosyalar tam ayrıştırılamamıştır ve bütün bulgular belirsiz sayılır. Nedeni neredeyse her zaman eksik bir header'dır. Çözümü "Sorun çıkarsa" bölümündedir.
 
-**Analiz edilen configuration:** Birden çok configuration'ı olan bir projede özet satırından önce `projem derleme konfigürasyonu: CPU1_FLASH (analiz edilmeyen: CPU1_RAM)` gibi bir satır yer alır. HTML raporda aynı bilgi başlıktaki "Derleme konfigürasyonları" satırındadır. Analiz edilmeyen configuration'ın kodu derlenmez. Yalnızca orada okunan bir değişken, örneğin bir `#ifdef _RAM` bloğunda ya da yalnızca CPU1_RAM'in derlediği bir dosyada okunan, "kullanılmıyor" diye `[uncertain]` etiketiyle raporlanır. Böyle bir bulguyu kontrol ederken diğer configuration'ı da düşünün.
+**Analiz edilen configuration:** Birden çok configuration'ı olan bir projede özet satırından önce `projem derleme konfigürasyonu: CPU1_FLASH (analiz edilmeyen: CPU1_RAM)` gibi bir satır yer alır. HTML raporda aynı bilgi başlıktaki "Derleme konfigürasyonları" satırındadır. Analiz edilmeyen configuration'ın kodu derlenmez. Yalnızca orada okunan bir değişken, örneğin bir `#ifdef _RAM` bloğunda, yalnızca CPU1_RAM'in derlediği bir dosyada ya da yalnızca böyle bir dosyanın include ettiği bir header'da okunan, "kullanılmıyor" diye `[uncertain]` etiketiyle raporlanır. Böyle bir bulguyu kontrol ederken diğer configuration'ı da düşünün.
 
 **Değerlendirilemeyen semboller:** Ayrıştırma hatası olan bir dosyada ZeroRef iki tür kodu göremez: hatalı satırları ve türü tanınmayan alanların bütün kullanımlarını. Türün tanınmaması, örneğin `Uint16`'yı tanımlayan header bulunamadığında olur. Kullanımı bu yüzden görünmüyor olabilecek bir sembol bulgu olarak yazılmaz. Bulgulardan sonra bir `note:` satırında "değerlendirilemedi" diye listelenir:
 
