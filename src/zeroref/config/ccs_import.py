@@ -83,6 +83,7 @@ _ANY_REFERENCE = re.compile(r"\$\{([^${}]*)\}")
 _PLAIN_REFERENCE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
 _WORKSPACE_LOCATION = re.compile(r"\$\{workspace_loc:/?([^${}]*)\}")
 _ENVIRONMENT_REFERENCE = re.compile(r"\$\{env_var:(\w+)\}")
+_PARENT_REFERENCE = re.compile(r"\$\{PARENT-(\d+)-(\w+)\}")
 # The compiler's own headers are replaced by ZeroRef's, so its paths are dropped.
 _COMPILER_VARIABLE_PREFIX = "CG_TOOL_"
 # CCS products expand these to several paths or symbols at build time.
@@ -702,6 +703,9 @@ def _eclipse_references(text: str, original: str, context: _Context, configurati
     text = text.replace("${BuildDirectory}", _BUILD_DIRECTORY_REFERENCE)
     text = _WORKSPACE_LOCATION.sub(
         lambda match: _workspace_location(match.group(1), original, context), text
+    )
+    text = _PARENT_REFERENCE.sub(
+        lambda match: f"${{{match.group(2)}}}" + "/.." * int(match.group(1)), text
     )
     return _ENVIRONMENT_REFERENCE.sub(r"${\1}", text)
 

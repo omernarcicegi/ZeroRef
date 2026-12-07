@@ -197,6 +197,7 @@ def test_variable_pointing_to_a_missing_folder_is_reported(cpu1: ImportedProject
         ("$%7Bworkspace_loc:/${ProjName}/inc%7D", "${PROJECT_LOC}/inc"),
         ("$%7Benv_var:SDK_HOME%7D/x", "${SDK_HOME}/x"),
         ("$%7BBuildDirectory%7D/gen", "${PROJECT_BUILD_DIR}/gen"),
+        ("$%7BPARENT-2-PROJECT_LOC%7D/sdk", "${PROJECT_LOC}/../../sdk"),
     ],
 )
 def test_eclipse_locations_are_decoded(ccs: Path, location: str, expected: str) -> None:
@@ -228,6 +229,15 @@ def test_include_path_of_another_project_is_reported(ccs: Path) -> None:
         configurations(project)["CPU1_RAM"].include_dirs[-1] == "${PROJECT_LOC}/../common_lib/inc"
     )
     assert has_warning(project, "common_lib")
+
+
+def test_parent_reference_in_an_include_path_goes_up_from_its_variable(ccs: Path) -> None:
+    edit(ccs / "workspace/cpu1_app/.cproject", "${DLIB_ROOT}", "${PARENT-1-PROJECT_LOC}/common/inc")
+
+    project = import_one(ccs / "workspace/cpu1_app")
+
+    assert "${PROJECT_LOC}/../common/inc" in configurations(project)["CPU1_RAM"].include_dirs
+    assert not has_warning(project, "PARENT")
 
 
 def test_unsupported_eclipse_variable_is_skipped(ccs: Path) -> None:
