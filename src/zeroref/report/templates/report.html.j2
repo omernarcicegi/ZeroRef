@@ -6,20 +6,33 @@
 <title>{{ label("REPORT_TITLE") }}</title>
 <style>
 :root {
+  color-scheme: light;
   --bg: #ffffff; --fg: #1f2328; --muted: #59636e; --border: #d1d9e0;
   --panel: #f6f8fa; --target: #fff8c5; --error: #cf222e; --tag: #ddf4ff; --manual: #ffebe9;
 }
+/* The theme button overrides the system theme; both give the same dark colors. */
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
     --bg: #0d1117; --fg: #e6edf3; --muted: #9198a1; --border: #3d444d;
     --panel: #151b23; --target: #3b2e00; --error: #ff7b72; --tag: #0c2d6b; --manual: #4c1a1d;
   }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0d1117; --fg: #e6edf3; --muted: #9198a1; --border: #3d444d;
+  --panel: #151b23; --target: #3b2e00; --error: #ff7b72; --tag: #0c2d6b; --manual: #4c1a1d;
 }
 * { box-sizing: border-box; }
 body { margin: 0; padding: 16px; background: var(--bg); color: var(--fg);
   font: 14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
 main { max-width: 1100px; margin: 0 auto; }
-h1 { font-size: 22px; margin: 0 0 12px; }
+.top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: 8px 16px; margin: 0 0 12px; }
+h1 { font-size: 22px; margin: 0; }
+.theme { min-height: 32px; margin-left: auto; padding: 4px 12px; background: var(--panel);
+  color: var(--fg); border: 1px solid var(--border); border-radius: 6px; font: inherit;
+  cursor: pointer; }
 h2 { font-size: 16px; margin: 24px 0 8px; }
 dl.inputs { display: grid; grid-template-columns: max-content auto; gap: 2px 16px; margin: 0; }
 dl.inputs dt { color: var(--muted); }
@@ -56,7 +69,10 @@ pre .number { display: inline-block; min-width: 4ch; margin-right: 12px; text-al
 </head>
 <body>
 <main>
-<h1>{{ label("REPORT_TITLE") }}</h1>
+<div class="top">
+  <h1>{{ label("REPORT_TITLE") }}</h1>
+  <button id="theme" class="theme" type="button" data-light="{{ label("THEME_LIGHT") }}" data-dark="{{ label("THEME_DARK") }}" hidden>{{ label("THEME_DARK") }}</button>
+</div>
 <dl class="inputs">
   <dt>{{ label("VERSION") }}</dt>
   <dd>{{ version }}</dd>
@@ -184,5 +200,31 @@ pre .number { display: inline-block; min-width: 4ch; margin-right: 12px; text-al
 </script>
 {% endif %}
 </main>
+<script>
+(function () {
+  "use strict";
+  var root = document.documentElement;
+  var button = document.getElementById("theme");
+  var systemDark = window.matchMedia("(prefers-color-scheme: dark)");
+  function isDark() {
+    var chosen = root.getAttribute("data-theme");
+    return chosen ? chosen === "dark" : systemDark.matches;
+  }
+  // The button names the theme that a click switches to.
+  function show() {
+    button.textContent = button.getAttribute(isDark() ? "data-light" : "data-dark");
+  }
+  button.addEventListener("click", function () {
+    root.setAttribute("data-theme", isDark() ? "light" : "dark");
+    show();
+  });
+  // Older browsers lack addEventListener here; the button still works there.
+  if (systemDark.addEventListener) {
+    systemDark.addEventListener("change", show);
+  }
+  show();
+  button.hidden = false;
+}());
+</script>
 </body>
 </html>

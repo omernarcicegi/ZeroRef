@@ -50,6 +50,8 @@ MESSAGES = {
     MessageKey.FILTER_FILE: "Dosya",
     MessageKey.FILTER_ALL: "tümü",
     MessageKey.SHOWN: "Gösterilen",
+    MessageKey.THEME_DARK: "Koyu tema",
+    MessageKey.THEME_LIGHT: "Açık tema",
     MessageKey.CERTAIN: "kesin",
     MessageKey.UNCERTAIN: "belirsiz",
     MessageKey.AUTOMATIC: "otomatik",
