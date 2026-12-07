@@ -31,7 +31,8 @@ def blank_comments(raw: bytes) -> bytes:
 
 
 # A preprocessor directive, with the lines that backslashes continue it onto.
-_DIRECTIVE = re.compile(rb"^[ \t]*#(?:[^\n\\]|\\[\s\S])*", re.MULTILINE)
+# A backslash before CR LF continues the line too, as the compiler reads it.
+_DIRECTIVE = re.compile(rb"^[ \t]*#(?:[^\n\\]|\\(?:\r\n|[\s\S]))*", re.MULTILINE)
 
 
 def directive_ranges(raw: bytes) -> list[tuple[int, int]]:
