@@ -116,6 +116,16 @@ Her bulgu, satırın sonundaki etiketlere göre üç gruptan birine girer:
 
 **Kısıtlı analiz uyarısı:** Çıktıda `analiz KISITLI (DEGRADED)` satırı varsa bazı dosyalar tam ayrıştırılamamıştır ve bütün bulgular belirsiz sayılır. Nedeni neredeyse her zaman eksik bir header'dır. Çözümü "Sorun çıkarsa" bölümündedir.
 
+**Değerlendirilemeyen semboller:** Ayrıştırma hatası olan bir dosyada ZeroRef iki tür kodu göremez: hatalı satırları ve türü tanınmayan alanların bütün kullanımlarını. Türün tanınmaması, örneğin `Uint16`'yı tanımlayan header bulunamadığında olur. Kullanımı bu yüzden görünmüyor olabilecek bir sembol bulgu olarak yazılmaz. Bulgulardan sonra bir `note:` satırında "değerlendirilemedi" diye listelenir:
+
+```text
+types.h:10:12: note: 'faultCounters_t' içindeki 'overVoltage' üyesi değerlendirilemedi: bildiriminde hata var (ör. türü tanınmıyor) [unused-member]
+main.c:5:5: note: 'gScale' global değişkeni değerlendirilemedi: onu kullanıyor olabilecek kodda hata var [write-only-global]
+main.c:24:32: note: 'gScale' burada, hatalı kodda kullanılıyor olabilir
+```
+
+Bu satırlar bulgu değildir: çıkış kodunu etkilemez ve baseline'a yazılmaz. Sayıları özet satırının sonunda yazar, örneğin `bulgular: 1 (…); değerlendirilemeyen: 5`. HTML raporda "Değerlendirilemeyen semboller" adlı katlanmış bir bölümde listelenir; açmak için başlığına tıklayın. Eksik header eklenip DEGRADED uyarısı kaybolduğunda bu semboller normal şekilde değerlendirilir.
+
 **Bilerek tutulan değişkenler:** Debugger'ın Expressions penceresinde izlenen ya da başka bir nedenle bilerek bırakılan bir değişken, kodda okunmadığı için doğru olarak raporlanır. Bunu susturmak için bildirimin satırına yorum ekleyin:
 
 ```c
