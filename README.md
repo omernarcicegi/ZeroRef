@@ -1,6 +1,6 @@
 # ZeroRef
 
-Find and remove unused and write-only symbols in TI C2000 C code.
+Find and report unused and write-only symbols in TI C2000 C code.
 
 ZeroRef analyzes C sources written for TI C2000 microcontrollers and reports
 struct members, variables, functions, macros and types that are never used,
