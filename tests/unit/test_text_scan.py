@@ -156,6 +156,14 @@ def test_conditional_directives_mention_their_macros(tmp_path: Path) -> None:
     assert names == ["CONTINUED", "DEBUG", "GUARD_H", "LEVEL", "OTHER", "VALUE"]
 
 
+def test_a_condition_continued_over_a_windows_line_end_mentions_its_macros(
+    tmp_path: Path,
+) -> None:
+    index = scan(tmp_path, {"config.h": b"#if VALUE && \\\r\n    CONTINUED\r\n#endif\r\n"})
+
+    assert index.mentions("CONTINUED", {MentionKind.PP_DIRECTIVE}) != ()
+
+
 def test_names_in_inactive_code_are_inactive_mentions(tmp_path: Path) -> None:
     raw = (
         b"int live;\n"

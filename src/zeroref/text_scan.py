@@ -65,7 +65,9 @@ _C_NAME = re.compile(rb"(?<!\w)[A-Za-z_]\w*")
 # Assembly directives and section names start with "."; numbers are not names.
 _TEXT_NAME = re.compile(rb"(?<![\w.$])[A-Za-z_]\w*")
 _DIRECTIVE = re.compile(
-    rb"^[ \t]*#[ \t]*(if|ifdef|ifndef|elif|elifdef|elifndef|pragma)\b((?:[^\n\\]|\\[\s\S])*)",
+    # A backslash before LF or CR LF continues the directive on the next line.
+    rb"^[ \t]*#[ \t]*(if|ifdef|ifndef|elif|elifdef|elifndef|pragma)\b"
+    rb"((?:[^\n\\]|\\(?:\r\n|[\s\S]))*)",
     re.MULTILINE,
 )
 _PRAGMA_DIRECTIVE = b"pragma"

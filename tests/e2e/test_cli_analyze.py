@@ -107,6 +107,32 @@ def test_parse_errors_degrade_the_report(tmp_path: Path) -> None:
     assert lines[2].endswith("[uncertain] [manual: degraded]")
 
 
+def test_members_of_a_type_that_is_not_known_are_not_evaluated(tmp_path: Path) -> None:
+    """The fields are read and incremented, but clang drops every use of them."""
+    workspace = copy_project("unknown_type", tmp_path)
+
+    result = zeroref(workspace, "analyze")
+
+    lines = result.stdout.splitlines()
+    assert result.returncode == OK, result.stderr
+    assert lines[4:6] == [
+        "types.h:9:12: note: member 'overVoltage' of 'faultCounters_t' could not be evaluated: "
+        "its declaration has an error, such as an unknown type [unused-member]",
+        "types.h:10:12: note: member 'underVoltage' of 'faultCounters_t' could not be evaluated: "
+        "its declaration has an error, such as an unknown type [unused-member]",
+    ]
+    assert lines[-1] == "no findings; not evaluated: 2"
+
+
+def test_symbols_that_are_not_evaluated_stay_out_of_the_baseline(tmp_path: Path) -> None:
+    workspace = copy_project("unknown_type", tmp_path)
+
+    result = zeroref(workspace, "baseline")
+
+    assert result.returncode == OK, result.stderr
+    assert json.loads((workspace / "zeroref-baseline.json").read_text())["findings"] == []
+
+
 def test_turkish_report(tmp_path: Path) -> None:
     workspace = copy_project("photo_case2", tmp_path)
 

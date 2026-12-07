@@ -28,3 +28,13 @@ def blank_comments(raw: bytes) -> bytes:
         ),
         raw,
     )
+
+
+# A preprocessor directive, with the lines that backslashes continue it onto.
+# A backslash before CR LF continues the line too, as the compiler reads it.
+_DIRECTIVE = re.compile(rb"^[ \t]*#(?:[^\n\\]|\\(?:\r\n|[\s\S]))*", re.MULTILINE)
+
+
+def directive_ranges(raw: bytes) -> list[tuple[int, int]]:
+    """The byte ranges of the preprocessor directives of C source ``raw``, in order."""
+    return [match.span() for match in _DIRECTIVE.finditer(blank(raw))]

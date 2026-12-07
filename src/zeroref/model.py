@@ -76,6 +76,9 @@ class SymbolAttribute(StrEnum):
     HEADER_GUARD = "header_guard"
     EXTERN_DECL = "extern_decl"
     SECTION = "section"  # placed by a section attribute
+    # Clang found an error in the declaration, such as a type it does not know,
+    # and dropped the uses of the symbol from the syntax tree.
+    INVALID = "invalid"
 
 
 class AccessKind(StrEnum):
@@ -124,6 +127,13 @@ class Uncertainty(StrEnum):
     WHOLE_OBJECT_USE = "whole-object-use"
     # Another member of a union shares the storage written and is read.
     READ_THROUGH_UNION = "read-through-union"
+
+
+class UnevaluatedReason(StrEnum):
+    """Why a parse error may hide the uses of a symbol."""
+
+    INVALID_DECLARATION = "invalid-declaration"
+    LOST_USE = "lost-use"
 
 
 class RiskKind(StrEnum):
@@ -211,6 +221,16 @@ class PositionalInit:
 
 
 @dataclass(frozen=True, slots=True)
+class LostMention:
+    """A name in code that clang dropped from the syntax tree because of an error."""
+
+    name: str
+    # Where it is written, or where the macro whose definition writes it is used.
+    span: SourceSpan
+    member_access: bool  # written after "." or "->"
+
+
+@dataclass(frozen=True, slots=True)
 class ParseDiagnostic:
     severity: DiagnosticSeverity
     message: str
@@ -230,6 +250,7 @@ class TranslationUnitFacts:
     inactive_ranges: tuple[SourceSpan, ...]
     diagnostics: tuple[ParseDiagnostic, ...]
     whole_object_uses: tuple[WholeObjectUse, ...] = ()
+    lost_mentions: tuple[LostMention, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -251,3 +272,13 @@ class Finding:
     fixability: Fixability
     manual_reasons: tuple[str, ...]
     related: tuple[SourceSpan, ...]  # the writes of a write-only symbol
+
+
+@dataclass(frozen=True, slots=True)
+class Unevaluated:
+    """A symbol that would be a finding, but whose uses a parse error may hide."""
+
+    rule: RuleId  # the finding it would be
+    symbol: SymbolDecl
+    reason: UnevaluatedReason
+    lost_use: SourceSpan | None  # for LOST_USE, the first place its name was lost

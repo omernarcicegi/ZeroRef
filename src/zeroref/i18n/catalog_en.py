@@ -10,6 +10,18 @@ MESSAGES = {
     MessageKey.UNUSED_STATIC: "static variable '{name}' is never used",
     MessageKey.WRITE_ONLY_STATIC: "static variable '{name}' is written but never read",
     MessageKey.WRITTEN_HERE: "'{name}' is written here",
+    MessageKey.MEMBER_SUBJECT: "member '{name}' of '{owner}'",
+    MessageKey.GLOBAL_SUBJECT: "global variable '{name}'",
+    MessageKey.STATIC_SUBJECT: "static variable '{name}'",
+    MessageKey.UNEVALUATED_INVALID: (
+        "{subject} could not be evaluated: its declaration has an error, such as an unknown type"
+    ),
+    MessageKey.UNEVALUATED_LOST: (
+        "{subject} could not be evaluated: code that may use it has an error"
+    ),
+    MessageKey.LOST_USE_HERE: "'{name}' may be used here, in code with an error",
+    MessageKey.SUMMARY_UNEVALUATED: "not evaluated: {count}",
+    MessageKey.UNEVALUATED_SECTION: "Symbols that could not be evaluated ({count})",
     MessageKey.UNKNOWN_KEEP_RULE: "unknown rule '{rule}' in zeroref:keep",
     MessageKey.UNIT_NOT_PARSED: "translation unit could not be parsed: {reason}",
     MessageKey.DEGRADED: (

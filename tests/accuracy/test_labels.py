@@ -5,16 +5,20 @@ import pytest
 
 from tests.accuracy.labels import (
     Actual,
+    ActualUnevaluated,
     Expected,
+    ExpectedUnevaluated,
     LabelError,
     RuleCounts,
     compare,
+    compare_unevaluated,
     counts_by_rule,
     labels_in,
     parse_labels,
+    parse_unevaluated_labels,
     relative_path,
 )
-from zeroref.model import Confidence, Fixability, RuleId
+from zeroref.model import Confidence, Fixability, RuleId, UnevaluatedReason
 
 CERTAIN_AUTO = (Confidence.CERTAIN, Fixability.AUTO)
 
@@ -142,3 +146,37 @@ def test_a_label_spells_its_file_as_the_analysis_does(
     [label] = labels_in(tmp_path)
 
     assert label.file == "board.h"
+
+
+def test_a_symbol_expected_not_to_be_evaluated_has_the_rule_and_the_reason() -> None:
+    text = "Uint16 x; /* zr-unevaluated: unused-member(x) invalid-declaration */\n"
+
+    labels = parse_unevaluated_labels(text, "a.c")
+
+    assert labels == [
+        ExpectedUnevaluated(
+            "a.c", 1, RuleId.UNUSED_MEMBER, "x", UnevaluatedReason.INVALID_DECLARATION
+        )
+    ]
+
+
+@pytest.mark.parametrize("label", ["unused-member", "unused-member lost", "unused-membr lost-use"])
+def test_an_unevaluated_label_needs_a_known_rule_and_reason(label: str) -> None:
+    with pytest.raises(LabelError):
+        parse_unevaluated_labels(f"int x; /* zr-unevaluated: {label} */\n", "a.c")
+
+
+def test_symbols_not_evaluated_are_compared_by_place_rule_and_reason() -> None:
+    lost, invalid = UnevaluatedReason.LOST_USE, UnevaluatedReason.INVALID_DECLARATION
+    labels = [
+        ExpectedUnevaluated("a.c", 1, RuleId.UNUSED_MEMBER, None, invalid),
+        ExpectedUnevaluated("a.c", 2, RuleId.WRITE_ONLY_GLOBAL, None, lost),
+    ]
+    found = [
+        ActualUnevaluated("a.c", 1, RuleId.UNUSED_MEMBER, "x", invalid),
+        ActualUnevaluated("a.c", 2, RuleId.WRITE_ONLY_GLOBAL, "g", invalid),
+    ]
+
+    missed, unexpected = compare_unevaluated(labels, found)
+
+    assert (missed, unexpected) == ([labels[1]], [found[1]])

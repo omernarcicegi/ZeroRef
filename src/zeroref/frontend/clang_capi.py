@@ -75,12 +75,19 @@ class CApi:
         self._dispose_result = _function(library, "clang_EvalResult_dispose")
         self._dispose_result.argtypes = (ctypes.c_void_p,)
         self._dispose_result.restype = None
+        self._is_invalid = _function(library, "clang_isInvalidDeclaration")
+        self._is_invalid.argtypes = (Cursor,)
+        self._is_invalid.restype = ctypes.c_uint
 
     def binary_operator(self, cursor: Cursor) -> int:
         return int(self._binary_operator(cursor))
 
     def unary_operator(self, cursor: Cursor) -> int:
         return int(self._unary_operator(cursor))
+
+    def is_invalid_declaration(self, cursor: Cursor) -> bool:
+        """True for a declaration with an error, such as one of a type clang does not know."""
+        return bool(self._is_invalid(cursor))
 
     def integer_value(self, cursor: Cursor) -> int | None:
         """Value of a constant integer expression; None if it is not one."""

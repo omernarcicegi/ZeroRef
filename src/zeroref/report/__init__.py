@@ -15,7 +15,10 @@ from zeroref.model import (
     Language,
     RuleId,
     SourcePos,
+    SymbolDecl,
     SymbolKind,
+    Unevaluated,
+    UnevaluatedReason,
 )
 from zeroref.suppression import UnknownKeepRule
 
@@ -36,6 +39,16 @@ _RULE_MESSAGES: Mapping[RuleId, MessageKey] = {
     RuleId.UNUSED_STATIC: MessageKey.UNUSED_STATIC,
     RuleId.WRITE_ONLY_STATIC: MessageKey.WRITE_ONLY_STATIC,
 }
+_SUBJECTS: Mapping[SymbolKind, MessageKey] = {
+    SymbolKind.MEMBER: MessageKey.MEMBER_SUBJECT,
+    SymbolKind.GLOBAL: MessageKey.GLOBAL_SUBJECT,
+    SymbolKind.STATIC: MessageKey.STATIC_SUBJECT,
+}
+_UNEVALUATED_MESSAGES: Mapping[UnevaluatedReason, MessageKey] = {
+    UnevaluatedReason.INVALID_DECLARATION: MessageKey.UNEVALUATED_INVALID,
+    UnevaluatedReason.LOST_USE: MessageKey.UNEVALUATED_LOST,
+}
+_TOTALS_SEPARATOR = "; "
 
 
 @dataclass(frozen=True, slots=True)
@@ -70,12 +83,28 @@ class PathFormatter:
 
 
 def finding_message(finding: Finding, lang: Language) -> str:
-    symbol = finding.symbol
-    key = _RULE_MESSAGES[finding.rule]
+    return _symbol_message(_RULE_MESSAGES[finding.rule], finding.symbol, lang)
+
+
+def _symbol_message(key: MessageKey, symbol: SymbolDecl, lang: Language) -> str:
     if symbol.kind is SymbolKind.MEMBER:
         owner = symbol.qualified_name.rpartition(_SCOPE_SEPARATOR)[0]
         return translate(key, lang, name=symbol.name, owner=owner)
     return translate(key, lang, name=symbol.name)
+
+
+def unevaluated_lines(report: Report, paths: PathFormatter, lang: Language) -> list[str]:
+    """A note for each symbol that could not be evaluated, and one for where its use was lost."""
+    return [line for item in report.result.unevaluated for line in _unevaluated(item, paths, lang)]
+
+
+def _unevaluated(item: Unevaluated, paths: PathFormatter, lang: Language) -> Iterator[str]:
+    subject = _symbol_message(_SUBJECTS[item.symbol.kind], item.symbol, lang)
+    message = translate(_UNEVALUATED_MESSAGES[item.reason], lang, subject=subject)
+    yield f"{location(item.symbol.span.start, paths)}: {NOTE}: {message} [{item.rule}]"
+    if item.lost_use is not None:
+        note = translate(MessageKey.LOST_USE_HERE, lang, name=item.symbol.name)
+        yield f"{location(item.lost_use.start, paths)}: {NOTE}: {note}"
 
 
 def location(pos: SourcePos, paths: PathFormatter) -> str:
@@ -116,10 +145,8 @@ def _keep_lines(report: Report, paths: PathFormatter, lang: Language) -> Iterato
 def summary_lines(report: Report, lang: Language) -> Iterator[str]:
     """The totals of the findings and how many the baseline hid."""
     findings = report.result.findings
-    if not findings:
-        yield translate(MessageKey.NO_FINDINGS, lang)
-    else:
-        yield translate(
+    totals = [
+        translate(
             MessageKey.SUMMARY,
             lang,
             total=len(findings),
@@ -127,5 +154,12 @@ def summary_lines(report: Report, lang: Language) -> Iterator[str]:
             manual=sum(item.fixability is Fixability.MANUAL for item in findings),
             uncertain=sum(item.confidence is Confidence.UNCERTAIN for item in findings),
         )
+        if findings
+        else translate(MessageKey.NO_FINDINGS, lang)
+    ]
+    if report.result.unevaluated:
+        count = len(report.result.unevaluated)
+        totals.append(translate(MessageKey.SUMMARY_UNEVALUATED, lang, count=count))
+    yield _TOTALS_SEPARATOR.join(totals)
     if report.hidden_by_baseline:
         yield translate(MessageKey.BASELINE_HIDDEN, lang, count=report.hidden_by_baseline)

@@ -10,6 +10,7 @@ from tests.builders import (
     Workspace,
     decl,
     error,
+    lost,
     member,
     ref,
     run_analysis,
@@ -153,6 +154,68 @@ def test_degraded_report_starts_with_the_parse_errors(ws: Workspace) -> None:
         "main.c:3:5: warning: global variable 'unusedGlobal' is never used [unused-global] "
         "[uncertain] [manual: degraded]",
     ]
+
+
+def unevaluated_units(tmp_path: Path) -> tuple[Workspace, Unit, Unit]:
+    """'a' has a declaration with an error; 'unusedGlobal' is named in code with an error."""
+    ws = workspace(
+        tmp_path,
+        {"regs.h": HEADER, "main.c": MAIN, "task.c": "void task(void) { unusedGlobal = gap; }\n"},
+    )
+    invalid = member(ws.span("regs.h", "a"), "myType_t", attributes=(SymbolAttribute.INVALID,))
+    unused = decl(ws.span("main.c", "unusedGlobal"), "unusedGlobal", SymbolKind.GLOBAL)
+    hidden = decl(ws.span("main.c", "hidden"), "hidden", SymbolKind.STATIC)
+    broken = Unit(
+        diagnostics=(error(),),
+        lost_mentions=(lost(ws.span("task.c", "unusedGlobal")),),
+        main_file="task.c",
+    )
+    return ws, Unit(symbols=(invalid, unused, hidden)), broken
+
+
+def test_symbols_that_could_not_be_evaluated_are_notes_after_the_findings(
+    tmp_path: Path,
+) -> None:
+    ws, analyzed, broken = unevaluated_units(tmp_path)
+
+    lines = render(ws, analyzed, broken).splitlines()
+
+    assert lines[-6:] == [
+        "main.c:4:12: warning: static variable 'hidden' is never used [unused-static] "
+        "[uncertain] [manual: degraded]",
+        "main.c:3:5: note: global variable 'unusedGlobal' could not be evaluated: "
+        "code that may use it has an error [unused-global]",
+        "task.c:1:19: note: 'unusedGlobal' may be used here, in code with an error",
+        "regs.h:1:22: note: member 'a' of 'myType_t' could not be evaluated: "
+        "its declaration has an error, such as an unknown type [unused-member]",
+        "",
+        "findings: 1 (automatic: 0, manual: 1, uncertain: 1); not evaluated: 2",
+    ]
+
+
+def test_turkish_notes_name_the_symbols_that_could_not_be_evaluated(tmp_path: Path) -> None:
+    ws, analyzed, broken = unevaluated_units(tmp_path)
+
+    lines = render(ws, analyzed, broken, lang=Language.TR).splitlines()
+
+    assert lines[-5:-2] == [
+        "main.c:3:5: note: 'unusedGlobal' global değişkeni değerlendirilemedi: "
+        "onu kullanıyor olabilecek kodda hata var [unused-global]",
+        "task.c:1:19: note: 'unusedGlobal' burada, hatalı kodda kullanılıyor olabilir",
+        "regs.h:1:22: note: 'myType_t' içindeki 'a' üyesi değerlendirilemedi: "
+        "bildiriminde hata var (ör. türü tanınmıyor) [unused-member]",
+    ]
+    assert lines[-1].endswith("; değerlendirilemeyen: 2")
+
+
+def test_symbols_that_could_not_be_evaluated_are_counted_without_findings(
+    ws: Workspace,
+) -> None:
+    invalid = member(ws.span("regs.h", "a"), "myType_t", attributes=(SymbolAttribute.INVALID,))
+
+    text = render(ws, Unit(symbols=(invalid,), diagnostics=(error(),)))
+
+    assert text.splitlines()[-1] == "no findings; not evaluated: 1"
 
 
 def test_unknown_rules_in_keep_markers_are_reported(ws: Workspace) -> None:

@@ -1,0 +1,9 @@
+schema_version = 1
+
+[[projects]]
+name = "degraded"
+root = "."
+
+[[projects.configurations]]
+name = "Debug"
+core = "c28x"

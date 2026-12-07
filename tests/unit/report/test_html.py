@@ -4,7 +4,17 @@ from pathlib import Path
 
 import pytest
 
-from tests.builders import PROJECT, Unit, Workspace, decl, error, ref, run_analysis, workspace
+from tests.builders import (
+    PROJECT,
+    Unit,
+    Workspace,
+    decl,
+    error,
+    member,
+    ref,
+    run_analysis,
+    workspace,
+)
 from zeroref import __version__
 from zeroref.errors import SourceReadError
 from zeroref.index import UnitProblem
@@ -127,6 +137,38 @@ def test_degraded_report_lists_the_parse_errors(ws: Workspace) -> None:
     assert "main.c: fatal error: &#39;board.h&#39; file not found" in html
     assert "main.c:2: warning: unknown rule &#39;nope&#39; in zeroref:keep" in html
     assert "DEGRADED" in html
+
+
+def test_symbols_that_could_not_be_evaluated_are_in_a_folded_section(ws: Workspace) -> None:
+    invalid = decl(
+        ws.span("main.c", "unusedGlobal"),
+        "unusedGlobal",
+        SymbolKind.GLOBAL,
+        attributes=(SymbolAttribute.INVALID,),
+    )
+
+    html = render(ws, Unit(symbols=(invalid,), diagnostics=(error(),)))
+
+    assert re.search(
+        r'<details class="unevaluated">\s*<summary>Symbols that could not be evaluated \(1\)'
+        r"</summary>",
+        html,
+    )
+    assert "main.c:2:5: note: global variable &#39;unusedGlobal&#39; could not be evaluated" in html
+
+
+def test_a_report_without_symbols_that_could_not_be_evaluated_has_no_such_section(
+    ws: Workspace,
+) -> None:
+    assert "<details" not in render(ws, unit(ws))
+
+
+def test_turkish_section_of_symbols_that_could_not_be_evaluated(ws: Workspace) -> None:
+    invalid = member(ws.span("main.c", "written"), "T", attributes=(SymbolAttribute.INVALID,))
+
+    html = render(ws, Unit(symbols=(invalid,), diagnostics=(error(),)), lang=Language.TR)
+
+    assert "<summary>Değerlendirilemeyen semboller (1)</summary>" in html
 
 
 def test_snippets_of_files_in_the_fallback_encoding_read_correctly(ws: Workspace) -> None:
