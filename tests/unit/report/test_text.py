@@ -16,6 +16,7 @@ from tests.builders import (
     run_analysis,
     workspace,
 )
+from zeroref.analysis.rules import ReportScope, report_scope
 from zeroref.index import UnitProblem
 from zeroref.model import (
     AccessKind,
@@ -86,6 +87,11 @@ def render(
     result = run_analysis(ws, *units, problems=problems)
     report = Report(result, ws.root, hidden_by_baseline, unknown_keep_rules)
     return render_text(report, lang)
+
+
+def render_scoped(ws: Workspace, unit: Unit, scope: ReportScope, lang: Language) -> str:
+    result = run_analysis(ws, unit, scope=scope)
+    return render_text(Report(result, ws.root, scope=scope), lang)
 
 
 def test_findings_are_written_like_compiler_warnings(ws: Workspace) -> None:
@@ -230,6 +236,29 @@ def test_findings_hidden_by_a_baseline_are_counted(ws: Workspace) -> None:
     text = render(ws, Unit(), hidden_by_baseline=4)
 
     assert text == "no findings\nknown findings hidden by the baseline: 4\n"
+
+
+@pytest.mark.parametrize(
+    ("lang", "line"),
+    [
+        (Language.EN, "report scope: included: main.c, regs.h; excluded: regs.h"),
+        (Language.TR, "rapor kapsamı: dahil: main.c, regs.h; hariç: regs.h"),
+    ],
+)
+def test_a_limited_report_names_its_scope_before_the_summary(
+    ws: Workspace, lang: Language, line: str
+) -> None:
+    scope = report_scope(["main.c", "regs.h"], ["regs.h"], ws.root)
+
+    text = render_scoped(ws, unit(ws), scope, lang)
+
+    assert text.splitlines()[-2] == line
+
+
+def test_a_scope_with_one_kind_of_path_names_only_that_kind(ws: Workspace) -> None:
+    text = render_scoped(ws, Unit(), report_scope([], ["regs.h"], ws.root), Language.EN)
+
+    assert text == "report scope: excluded: regs.h\nno findings\n"
 
 
 def test_every_diagnostic_line_parses_as_gcc_output(ws: Workspace) -> None:

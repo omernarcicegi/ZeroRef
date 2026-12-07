@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import NoReturn
 
 from zeroref import __version__
+from zeroref.analysis.rules import WHOLE_WORKSPACE, ReportScope, report_scope
 from zeroref.baseline import load_baseline, split_new, write_baseline
 from zeroref.config.ccs_import import import_ccs_projects
 from zeroref.config.ccs_render import SOURCE_TREE_HEADER, render_config_toml
@@ -154,6 +155,23 @@ def _add_analyze_parser(commands: "argparse._SubParsersAction[argparse.ArgumentP
         metavar="FILE",
         help="known findings to leave out of the report (default: baseline of the configuration)",
     )
+    analyze.add_argument(
+        "--include",
+        action="append",
+        default=[],
+        metavar="PATH",
+        help="report only symbols defined in this folder or file, or in paths matching this "
+        "glob; relative to the working directory, can be given more than once",
+    )
+    analyze.add_argument(
+        "--exclude",
+        action="append",
+        default=[],
+        metavar="PATH",
+        help="do not report symbols defined in this folder, file or glob. Its files are still "
+        f"read, so a use there still counts; to not read them at all, use exclude in "
+        f"{CONFIG_FILE_NAME}. Can be given more than once",
+    )
 
 
 def _add_baseline_parser(commands: "argparse._SubParsersAction[argparse.ArgumentParser]") -> None:
@@ -284,9 +302,10 @@ def analyze_workspace(args: argparse.Namespace) -> int:
             "--fail-on new needs a baseline: pass --baseline or set baseline in "
             f"{CONFIG_FILE_NAME}; create one with 'zeroref {BASELINE_COMMAND}'"
         )
-    # The baseline is read first, so that a broken one fails before a long analysis.
+    # The baseline and the scope are read first, so that a mistake fails before a long analysis.
     baseline = load_baseline(baseline_path) if baseline_path else None
-    run = _run(config, args.jobs)
+    scope = report_scope(args.include, args.exclude, Path.cwd())
+    run = _run(config, args.jobs, scope)
     findings: list[Finding] = list(run.result.findings)
     new, known = split_new(findings, baseline, config.root) if baseline else (findings, [])
     report = Report(
@@ -294,6 +313,7 @@ def analyze_workspace(args: argparse.Namespace) -> int:
         root=config.root,
         hidden_by_baseline=len(known),
         unknown_keep_rules=run.unknown_keep_rules,
+        scope=scope,
     )
     if args.format is ReportFormat.HTML:
         sources = SourceReader(config.general.fallback_encoding)
@@ -326,8 +346,11 @@ def record_baseline(args: argparse.Namespace) -> int:
     return ExitCode.OK
 
 
-def _run(config: WorkspaceConfig, jobs: int | None) -> AnalysisRun:
-    return run_analysis(config, workers=worker_count(config.general.jobs if jobs is None else jobs))
+def _run(
+    config: WorkspaceConfig, jobs: int | None, scope: ReportScope = WHOLE_WORKSPACE
+) -> AnalysisRun:
+    workers = worker_count(config.general.jobs if jobs is None else jobs)
+    return run_analysis(config, workers=workers, scope=scope)
 
 
 def _deliver(report: str, output: Path | None, lang: Language) -> None:

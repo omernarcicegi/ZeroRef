@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePath
 
 from zeroref.analysis.analyzer import AnalysisResult
+from zeroref.analysis.rules import WHOLE_WORKSPACE, ReportScope
 from zeroref.i18n import MessageKey, translate
 from zeroref.model import (
     Confidence,
@@ -49,6 +50,7 @@ _UNEVALUATED_MESSAGES: Mapping[UnevaluatedReason, MessageKey] = {
     UnevaluatedReason.LOST_USE: MessageKey.UNEVALUATED_LOST,
 }
 _TOTALS_SEPARATOR = "; "
+_PATH_SEPARATOR = ", "
 
 
 @dataclass(frozen=True, slots=True)
@@ -57,6 +59,7 @@ class Report:
     root: Path  # paths below it are shown relative to it
     hidden_by_baseline: int = 0  # findings left out because the baseline knows them
     unknown_keep_rules: tuple[UnknownKeepRule, ...] = ()
+    scope: ReportScope = WHOLE_WORKSPACE  # what the findings are limited to
 
 
 @dataclass(frozen=True, slots=True)
@@ -117,6 +120,18 @@ def diagnostic_lines(report: Report, paths: PathFormatter, lang: Language) -> li
     return [*problems, *_keep_lines(report, paths, lang)]
 
 
+def _scope_line(scope: ReportScope, lang: Language) -> str:
+    parts = [
+        translate(key, lang, paths=_PATH_SEPARATOR.join(item.given for item in paths))
+        for key, paths in (
+            (MessageKey.SCOPE_INCLUDED, scope.include),
+            (MessageKey.SCOPE_EXCLUDED, scope.exclude),
+        )
+        if paths
+    ]
+    return translate(MessageKey.REPORT_SCOPE, lang, parts=_TOTALS_SEPARATOR.join(parts))
+
+
 def degraded_line(report: Report, lang: Language) -> str:
     count = len(report.result.problems)
     return f"{WARNING}: {translate(MessageKey.DEGRADED, lang, count=count)}"
@@ -143,7 +158,9 @@ def _keep_lines(report: Report, paths: PathFormatter, lang: Language) -> Iterato
 
 
 def summary_lines(report: Report, lang: Language) -> Iterator[str]:
-    """The totals of the findings and how many the baseline hid."""
+    """The scope of a limited report, the totals of the findings and how many the baseline hid."""
+    if report.scope.is_limited:
+        yield _scope_line(report.scope, lang)
     findings = report.result.findings
     totals = [
         translate(

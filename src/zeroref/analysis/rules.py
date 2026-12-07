@@ -1,9 +1,21 @@
 """What each rule reports, and which rules a workspace turns on."""
 
+import os
+from collections.abc import Sequence
 from dataclasses import dataclass
+from pathlib import Path, PurePath
 
 from zeroref.config.schema import WorkspaceConfig
-from zeroref.globs import Glob, compile_glob
+from zeroref.errors import ConfigError
+from zeroref.globs import (
+    Glob,
+    GlobError,
+    compile_glob,
+    escape_glob,
+    has_wildcards,
+    is_absolute_pattern,
+    split_static_prefix,
+)
 from zeroref.model import AccessKind, RuleId, SymbolKind
 
 # Only a plain assignment and an initializer write without reading. Every
@@ -29,17 +41,100 @@ IMPLEMENTED_RULES = frozenset(
 )
 
 
+_INCLUDE_OPTION = "--include"
+_EXCLUDE_OPTION = "--exclude"
+_BELOW = "/**"
+
+
+@dataclass(frozen=True, slots=True)
+class ScopePath:
+    """A path that limits the report, as given and as globs of absolute POSIX paths."""
+
+    given: str
+    itself: Glob
+    below: Glob  # everything inside it
+
+    def covers(self, path: str) -> bool:
+        return self.itself.matches(path) or self.below.matches(path)
+
+
+@dataclass(frozen=True, slots=True)
+class ReportScope:
+    """Where reported symbols are defined: in an included path, if any, and in no excluded one.
+
+    It only limits what is reported. Every file is still read, so a use in an
+    excluded folder keeps a symbol defined elsewhere from being reported.
+    """
+
+    include: tuple[ScopePath, ...] = ()
+    exclude: tuple[ScopePath, ...] = ()
+
+    @property
+    def is_limited(self) -> bool:
+        return bool(self.include or self.exclude)
+
+    def contains(self, path: str) -> bool:
+        """True if the scope holds ``path``, written the way facts record it."""
+        posix = PurePath(path).as_posix()
+        if self.include and not any(item.covers(posix) for item in self.include):
+            return False
+        return not any(item.covers(posix) for item in self.exclude)
+
+
+WHOLE_WORKSPACE = ReportScope()
+
+
+def report_scope(include: Sequence[str], exclude: Sequence[str], base: Path) -> ReportScope:
+    """The scope of the paths given to --include and --exclude, relative to ``base``.
+
+    A path names a file or a folder and everything in it. A path with
+    wildcards is a glob; one without must exist, so that a typo is not
+    silently a scope that holds nothing.
+    """
+    return ReportScope(
+        tuple(_scope_path(_INCLUDE_OPTION, given, base) for given in include),
+        tuple(_scope_path(_EXCLUDE_OPTION, given, base) for given in exclude),
+    )
+
+
+def _scope_path(option: str, given: str, base: Path) -> ScopePath:
+    if not given:
+        raise ConfigError(f"{option} needs a path")
+    if has_wildcards(given):
+        text = given.replace(os.sep, "/").rstrip("/")
+        if not is_absolute_pattern(text):
+            text = f"{escape_glob(base.as_posix())}/{text}"
+        # Facts hold real paths, so the folders before the first wildcard are resolved.
+        prefix, rest = split_static_prefix(text)
+        pattern = escape_glob(Path(prefix).resolve().as_posix())
+        if rest:
+            pattern = f"{pattern}/{rest}"
+    else:
+        path = (base / given).resolve()
+        if not path.exists():
+            raise ConfigError(f"{option} {given}: no such file or folder")
+        pattern = escape_glob(path.as_posix())
+    try:
+        return ScopePath(given, compile_glob(pattern), compile_glob(f"{pattern}{_BELOW}"))
+    except GlobError as error:
+        raise ConfigError(f"{option} {given}: {error}") from error
+
+
 @dataclass(frozen=True, slots=True)
 class AnalysisPolicy:
     enabled_rules: frozenset[RuleId]
     keep_names: tuple[Glob, ...]  # symbols whose names match are never reported
+    report_scope: ReportScope = WHOLE_WORKSPACE
 
     @classmethod
-    def from_config(cls, config: WorkspaceConfig) -> "AnalysisPolicy":
+    def from_config(
+        cls, config: WorkspaceConfig, *, report_scope: ReportScope = WHOLE_WORKSPACE
+    ) -> "AnalysisPolicy":
         """Every implemented rule that the configuration does not turn off."""
         return cls(
             enabled_rules=frozenset(
                 rule for rule in IMPLEMENTED_RULES if config.rules.get(rule, True)
             ),
             keep_names=tuple(compile_glob(pattern) for pattern in config.keep.names),
+            report_scope=report_scope,
         )

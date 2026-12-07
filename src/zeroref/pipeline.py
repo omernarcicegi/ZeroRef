@@ -5,7 +5,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 
 from zeroref.analysis.analyzer import AnalysisResult, analyze
-from zeroref.analysis.rules import AnalysisPolicy
+from zeroref.analysis.rules import WHOLE_WORKSPACE, AnalysisPolicy, ReportScope
 from zeroref.config.schema import WorkspaceConfig
 from zeroref.discovery import SourceSet, discover_sources
 from zeroref.errors import ParseSetupError
@@ -33,7 +33,10 @@ def worker_count(requested: int) -> int:
     return requested or os.cpu_count() or 1
 
 
-def run_analysis(config: WorkspaceConfig, *, workers: int) -> AnalysisRun:
+def run_analysis(
+    config: WorkspaceConfig, *, workers: int, scope: ReportScope = WHOLE_WORKSPACE
+) -> AnalysisRun:
+    """Analyze the workspace; only symbols defined inside ``scope`` are reported."""
     sources = discover_sources(config)
     builder = IndexBuilder(sources, config)
     failures: list[JobFailure] = []
@@ -51,7 +54,7 @@ def run_analysis(config: WorkspaceConfig, *, workers: int) -> AnalysisRun:
         )
     index = builder.build(scan_text_mentions(sources, builder.inactive_ranges()))
     return AnalysisRun(
-        result=analyze(index, AnalysisPolicy.from_config(config)),
+        result=analyze(index, AnalysisPolicy.from_config(config, report_scope=scope)),
         summary=RunSummary(
             projects=len(config.projects),
             configurations=sum(len(project.configurations) for project in config.projects),

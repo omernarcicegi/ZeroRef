@@ -18,6 +18,7 @@ from tests.builders import (
     workspace,
 )
 from zeroref.analysis.analyzer import AnalysisResult
+from zeroref.analysis.rules import report_scope
 from zeroref.index import UnitProblem
 from zeroref.model import (
     AccessKind,
@@ -458,6 +459,21 @@ def test_a_member_whose_other_alternatives_are_only_written_is_reported(ws: Work
         ("alpha", RuleId.WRITE_ONLY_MEMBER, Confidence.CERTAIN),
         ("beta", RuleId.UNUSED_MEMBER, Confidence.CERTAIN),
     ]
+
+
+def test_symbols_defined_outside_the_report_scope_are_not_reported(ws: Workspace) -> None:
+    invalid = decl(
+        ws.span("regs.h", "regs"),
+        "regs",
+        SymbolKind.GLOBAL,
+        definition=True,
+        attributes=(SymbolAttribute.INVALID,),
+    )
+    scope = report_scope([], ["regs.h"], ws.root)
+
+    result = run_analysis(ws, Unit((beta(ws), invalid, counter(ws))), scope=scope)
+
+    assert ([item.symbol.name for item in result.findings], result.unevaluated) == (["counter"], ())
 
 
 def test_a_degraded_analysis_makes_every_finding_uncertain(ws: Workspace) -> None:

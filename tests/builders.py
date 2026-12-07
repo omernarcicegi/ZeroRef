@@ -11,7 +11,7 @@ from pathlib import Path
 from textwrap import dedent
 
 from zeroref.analysis.analyzer import AnalysisResult, analyze
-from zeroref.analysis.rules import AnalysisPolicy
+from zeroref.analysis.rules import WHOLE_WORKSPACE, AnalysisPolicy, ReportScope
 from zeroref.config.schema import WorkspaceConfig
 from zeroref.discovery import SourceSet, discover_sources
 from zeroref.index import IndexBuilder, SymbolIndex, UnitProblem
@@ -221,10 +221,13 @@ def build_index(ws: Workspace, *units: Unit, problems: Iterable[UnitProblem] = (
 
 
 def run_analysis(
-    ws: Workspace, *units: Unit, problems: Iterable[UnitProblem] = ()
+    ws: Workspace,
+    *units: Unit,
+    problems: Iterable[UnitProblem] = (),
+    scope: ReportScope = WHOLE_WORKSPACE,
 ) -> AnalysisResult:
     index = build_index(ws, *units, problems=problems)
-    return analyze(index, AnalysisPolicy.from_config(ws.config))
+    return analyze(index, AnalysisPolicy.from_config(ws.config, report_scope=scope))
 
 
 def _text_of(span: SourceSpan) -> str:
