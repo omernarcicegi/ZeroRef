@@ -26,12 +26,14 @@ def expected(
     rule: RuleId,
     name: str | None = None,
     confidence: Confidence = Confidence.CERTAIN,
+    *,
+    has_risks: bool = False,
 ) -> Expected:
-    return Expected("a.c", line, rule, name, confidence)
+    return Expected("a.c", line, rule, name, confidence, has_risks)
 
 
 def found(line: int, rule: RuleId, name: str = "x") -> Actual:
-    return Actual("a.c", line, rule, name, Confidence.CERTAIN)
+    return Actual("a.c", line, rule, name, Confidence.CERTAIN, has_risks=False)
 
 
 def test_a_label_without_modifiers_expects_a_certain_finding() -> None:
@@ -47,13 +49,13 @@ def test_uncertain_expects_an_uncertain_finding() -> None:
 
 
 def test_one_line_can_expect_findings_about_several_names() -> None:
-    text = "int a, b; /* zr-expect: unused-global(a); write-only-global(b) uncertain */\n"
+    text = "int a, b; /* zr-expect: unused-global(a); write-only-global(b) uncertain risk */\n"
 
     labels = parse_labels(text, "a.c")
 
     assert labels == [
         expected(1, RuleId.UNUSED_GLOBAL, "a"),
-        expected(1, RuleId.WRITE_ONLY_GLOBAL, "b", Confidence.UNCERTAIN),
+        expected(1, RuleId.WRITE_ONLY_GLOBAL, "b", Confidence.UNCERTAIN, has_risks=True),
     ]
 
 
@@ -91,6 +93,14 @@ def test_wrong_confidence_is_reported() -> None:
     result = compare(labels, [found(1, RuleId.UNUSED_GLOBAL)])
 
     assert result.wrongly_marked() == ["a.c:1: unused-global x certain (expected uncertain)"]
+
+
+def test_a_missing_risk_is_reported() -> None:
+    labels = [expected(1, RuleId.UNUSED_GLOBAL, has_risks=True)]
+
+    result = compare(labels, [found(1, RuleId.UNUSED_GLOBAL)])
+
+    assert result.wrongly_marked() == ["a.c:1: unused-global x certain (expected certain risk)"]
 
 
 def test_expected_finding_shows_its_name_and_marks() -> None:

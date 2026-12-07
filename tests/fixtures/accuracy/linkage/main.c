@@ -7,7 +7,7 @@ float gClaIn;
 #pragma DATA_SECTION(gClaOut, "Cla1ToCpuMsgRAM")
 float gClaOut;
 #pragma DATA_SECTION(gClaScratch, "Cla1ToCpuMsgRAM")
-float gClaScratch;                          /* zr-expect: write-only-global */
+float gClaScratch;                          /* zr-expect: write-only-global risk */
 
 uint16_t gNeverUsed;                        /* zr-expect: unused-global */
 static uint16_t sTarget;                    /* its address is taken */

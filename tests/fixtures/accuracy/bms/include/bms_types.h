@@ -64,7 +64,7 @@ typedef struct
 {
     uint16_t channel;
     uint16_t gain;
-    uint16_t offset;        /* zr-expect: write-only-member */
+    uint16_t offset;        /* zr-expect: write-only-member risk */
 } AdcCal_t;
 
 typedef struct

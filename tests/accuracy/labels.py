@@ -3,10 +3,10 @@
 A ``zr-expect:`` comment on the line of a declared name lists the findings
 expected for that line, separated by ``;``. Each is a rule, optionally the
 name it is about in parentheses, then ``uncertain`` when the finding is
-expected to be so:
+expected to be uncertain and ``risk`` when it is expected to note a risk:
 
     float resistance;  /* zr-expect: write-only-member */
-    int a, b;          /* zr-expect: unused-global(a); write-only-global(b) uncertain */
+    int a, b;          /* zr-expect: unused-global(a); write-only-global(b) uncertain risk */
 
 A symbol that a parse error keeps from being evaluated is labeled with
 ``zr-unevaluated:``, the rule of the finding it would be, optionally its name,
@@ -35,7 +35,8 @@ _UNEVALUATED_LABEL = re.compile(r"zr-unevaluated:([^*\n]*)")
 _UNEVALUATED_ITEM = re.compile(r"\s*([a-z-]+)(?:\((\w+)\))?\s+([a-z-]+)\s*")
 _REASONS = {reason.value: reason for reason in UnevaluatedReason}
 _UNCERTAIN = "uncertain"
-_MODIFIERS = frozenset({_UNCERTAIN})
+_RISK = "risk"
+_MODIFIERS = frozenset({_UNCERTAIN, _RISK})
 _RULES = {rule.value: rule for rule in RuleId}
 _SOURCE_SUFFIXES = frozenset({".c", ".h", ".cla"})
 _ANY_NAME = "(any name)"
@@ -52,9 +53,11 @@ class Expected:
     rule: RuleId
     name: str | None
     confidence: Confidence
+    has_risks: bool
 
     def __str__(self) -> str:
-        return f"{self.file}:{self.line}: {self.rule} {self.name or _ANY_NAME} {self.confidence}"
+        name = self.name or _ANY_NAME
+        return f"{self.file}:{self.line}: {self.rule} {name} {_marks(self)}"
 
 
 @dataclass(frozen=True, slots=True)
@@ -64,9 +67,10 @@ class Actual:
     rule: RuleId
     name: str
     confidence: Confidence
+    has_risks: bool
 
     def __str__(self) -> str:
-        return f"{self.file}:{self.line}: {self.rule} {self.name} {self.confidence}"
+        return f"{self.file}:{self.line}: {self.rule} {self.name} {_marks(self)}"
 
 
 @dataclass(frozen=True, slots=True)
@@ -100,11 +104,11 @@ class Comparison:
     unexpected: list[Actual] = field(default_factory=list)  # false positives
 
     def wrongly_marked(self) -> list[str]:
-        """Findings of the right rule whose confidence differs from the label."""
+        """Findings of the right rule whose confidence or risks differ from the label."""
         return [
-            f"{actual} (expected {expected.confidence})"
+            f"{actual} (expected {_marks(expected)})"
             for expected, actual in self.matched
-            if expected.confidence is not actual.confidence
+            if (expected.confidence, expected.has_risks) != (actual.confidence, actual.has_risks)
         ]
 
 
@@ -168,6 +172,7 @@ def actual(finding: Finding, root: Path) -> Actual:
         rule=finding.rule,
         name=finding.symbol.name,
         confidence=finding.confidence,
+        has_risks=bool(finding.risks),
     )
 
 
@@ -258,6 +263,7 @@ def _items(text: str, file: str, line: int) -> Iterator[Expected]:
             rule=_RULES[found.group(1)],
             name=found.group(2),
             confidence=Confidence.UNCERTAIN if _UNCERTAIN in modifiers else Confidence.CERTAIN,
+            has_risks=_RISK in modifiers,
         )
 
 
@@ -287,3 +293,8 @@ def _best_match(pending: list[Expected], item: Actual) -> Expected | None:
     # A label naming the symbol wins over one that names none.
     candidates.sort(key=lambda expected: expected.name is None)
     return candidates[0] if candidates else None
+
+
+def _marks(finding: Expected | Actual) -> str:
+    """The confidence of a finding, and whether it notes a risk."""
+    return f"{finding.confidence} {_RISK}" if finding.has_risks else str(finding.confidence)
