@@ -91,6 +91,20 @@ def test_a_global_read_only_in_a_file_of_another_configuration_is_uncertain(
     assert "build configuration of app: Release (not analyzed: Debug)" in result.stdout
 
 
+def test_a_global_read_only_in_a_header_of_another_configuration_is_uncertain(
+    tmp_path: Path,
+) -> None:
+    # Only trace.c, which Release does not build, includes trace.h, which reads gTraceMask.
+    workspace = copy_project("ifdef_debug", tmp_path)
+
+    result = zeroref(workspace, "analyze", "--config", "release.toml")
+
+    assert (
+        "main.c:5:5: warning: global variable 'gTraceMask' is never used "
+        "[unused-global] [uncertain] [manual: inactive-mention]"
+    ) in result.stdout.splitlines()
+
+
 def test_members_of_layout_sensitive_records_need_manual_review(tmp_path: Path) -> None:
     workspace = copy_project("layout_zoo", tmp_path)
 

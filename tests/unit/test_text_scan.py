@@ -49,13 +49,27 @@ def scan(
     files: Mapping[str, bytes],
     inactive: Mapping[str, Sequence[tuple[int, int]]] | None = None,
     excluded: Sequence[str] = (),
-    other_configurations: Sequence[str] = (),
 ) -> MentionIndex:
+    """Scan ``files`` as if the analyzed units read all of them."""
     spans: dict[str, list[SourceSpan]] = {}
     for name, ranges in (inactive or {}).items():
         path = normalized(root / name)
         spans[path] = [SourceSpan(SourcePos(path, start, 1, 1), end) for start, end in ranges]
-    return scan_text_mentions(source_set(root, files, excluded, other_configurations), spans)
+    files_read = {normalized(root / name) for name in files}
+    return scan_text_mentions(source_set(root, files, excluded), spans, files_read)
+
+
+def scan_configuration(
+    root: Path,
+    files: Mapping[str, bytes],
+    *,
+    other_configurations: Sequence[str] = (),
+    read: Sequence[str] | None = None,
+) -> MentionIndex:
+    """Scan ``files``; the analyzed units read ``read``, by default all of them."""
+    sources = source_set(root, files, other_configurations=other_configurations)
+    files_read = {normalized(root / name) for name in (files if read is None else read)}
+    return scan_text_mentions(sources, {}, files_read)
 
 
 def lines(found: Sequence[Mention]) -> list[tuple[MentionKind, int, int]]:
@@ -277,7 +291,7 @@ def test_a_file_that_disappears_is_named_in_the_error(tmp_path: Path, name: str)
     (tmp_path / name).unlink()
 
     with pytest.raises(SourceReadError, match=name.replace(".", r"\.")):
-        scan_text_mentions(sources, {})
+        scan_text_mentions(sources, {}, ())
 
 
 ONLY_IN_FLASH = b"""\
@@ -290,7 +304,9 @@ void g(void) { asm(" MOVL XAR4,#_isrCount"); }
 
 
 def test_a_file_that_only_other_configurations_build_is_inactive_code(tmp_path: Path) -> None:
-    index = scan(tmp_path, {"flash.c": ONLY_IN_FLASH}, other_configurations=["flash.c"])
+    index = scan_configuration(
+        tmp_path, {"flash.c": ONLY_IN_FLASH}, other_configurations=["flash.c"]
+    )
 
     assert lines(index.mentions("counter")) == [(MentionKind.INACTIVE, 2, 22)]
     assert [item.member_access for item in index.mentions("field")] == [True]
@@ -299,8 +315,31 @@ def test_a_file_that_only_other_configurations_build_is_inactive_code(tmp_path: 
 
 
 def test_inline_assembly_of_such_a_file_is_inactive_code_too(tmp_path: Path) -> None:
-    index = scan(tmp_path, {"flash.c": ONLY_IN_FLASH}, other_configurations=["flash.c"])
+    index = scan_configuration(
+        tmp_path, {"flash.c": ONLY_IN_FLASH}, other_configurations=["flash.c"]
+    )
 
     expected = [(MentionKind.INACTIVE, 5, 33)]
     assert lines(index.mentions("isrCount")) == expected
     assert lines(index.mentions("_isrCount")) == expected
+
+
+TRACE_FILES = {
+    "main.c": b'#include "board.h"\n#ifdef DEBUG\n#include "trace.h"\n#endif\n',
+    "board.h": b"extern int boardReady;\n",
+    "trace.h": b"static inline int traceMask(void) { return gTraceMask; }\n",
+    "orphan.h": b"static inline int orphan(void) { return orphanUse; }\n",
+}
+
+
+def test_an_included_header_that_no_unit_read_is_inactive_code(tmp_path: Path) -> None:
+    index = scan_configuration(tmp_path, TRACE_FILES, read=["main.c", "board.h"])
+
+    assert lines(index.mentions("gTraceMask")) == [(MentionKind.INACTIVE, 1, 44)]
+    assert index.mentions("boardReady") == ()
+
+
+def test_a_header_that_nothing_includes_stays_unscanned(tmp_path: Path) -> None:
+    index = scan_configuration(tmp_path, TRACE_FILES, read=["main.c", "board.h"])
+
+    assert index.mentions("orphanUse") == ()

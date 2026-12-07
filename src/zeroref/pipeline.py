@@ -53,7 +53,8 @@ def run_analysis(
         raise ParseSetupError(
             f"no translation unit could be parsed; {first.job.main_file}: {first.reason}"
         )
-    index = builder.build(scan_text_mentions(sources, builder.inactive_ranges()))
+    mentions = scan_text_mentions(sources, builder.inactive_ranges(), builder.files_read())
+    index = builder.build(mentions)
     return AnalysisRun(
         result=analyze(index, AnalysisPolicy.from_config(config, report_scope=scope)),
         summary=RunSummary(

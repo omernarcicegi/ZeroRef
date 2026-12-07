@@ -2,6 +2,7 @@
 
 myType_t cursorVar = { .a = 0 };
 int gTraceLevel;
+int gTraceMask;
 
 int main(void)
 {

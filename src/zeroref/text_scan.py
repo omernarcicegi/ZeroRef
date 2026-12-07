@@ -72,6 +72,8 @@ _DIRECTIVE = re.compile(
     re.MULTILINE,
 )
 _PRAGMA_DIRECTIVE = b"pragma"
+_INCLUDE = re.compile(rb"^[ \t]*#[ \t]*include[ \t]*[<\"]([^>\"\n]+)[>\"]", re.MULTILINE)
+_FOLDERS = re.compile(r"[/\\]")
 _PRAGMA_TARGET = re.compile(rb"[ \t]*(\w+)[ \t]*\([ \t]*([A-Za-z_]\w*)")
 _DEFINED = b"defined"
 _MEMBER_ACCESS = re.compile(rb"(?:\.|->)\s*\Z")
@@ -98,11 +100,16 @@ class _LineIndex:
 
 
 def scan_text_mentions(
-    source_set: SourceSet, inactive: Mapping[str, Sequence[SourceSpan]]
+    source_set: SourceSet,
+    inactive: Mapping[str, Sequence[SourceSpan]],
+    files_read: Collection[str],
 ) -> MentionIndex:
     """Mentions in the files of ``source_set`` and in the ``inactive`` ranges, by path.
 
-    A source that only other build configurations compile is inactive code as a whole.
+    ``files_read`` are the files that the analyzed units read. Inactive code as a
+    whole are a source that only other build configurations compile, and a file
+    that some source includes but no analyzed unit read, such as a header that
+    only such a source or an inactive branch includes.
     """
     by_name: dict[str, list[Mention]] = {}
     unbuilt = {_normalized(path) for path in source_set.other_configuration_files}
@@ -118,8 +125,11 @@ def scan_text_mentions(
             continue
         for mention in _text_mentions(path, _TEXT_KINDS[source.kind]):
             _add(by_name, mention)
-    for path in sorted(c_paths):
-        for mention in _c_mentions(path, inactive.get(path, ()), whole=path in unbuilt):
+    sources = {path: read_source(path) for path in sorted(c_paths)}
+    included = {name for raw in sources.values() for name in _included_names(raw)}
+    for path, raw in sources.items():
+        whole = path in unbuilt or (path not in files_read and os.path.basename(path) in included)
+        for mention in _c_mentions(path, raw, inactive.get(path, ()), whole=whole):
             _add(by_name, mention)
     return MentionIndex({name: tuple(found) for name, found in by_name.items()})
 
@@ -142,9 +152,17 @@ def _text_mentions(path: str, kind: MentionKind) -> Iterator[Mention]:
         )
 
 
-def _c_mentions(path: str, inactive: Sequence[SourceSpan], *, whole: bool) -> Iterator[Mention]:
+def _included_names(raw: bytes) -> Iterator[str]:
+    """The file names, without folders and as the system compares them, that ``raw`` includes."""
+    for match in _INCLUDE.finditer(blank_comments(raw)):
+        name = _FOLDERS.split(match.group(1).decode("ascii", "replace"))[-1]
+        yield os.path.normcase(name)
+
+
+def _c_mentions(
+    path: str, raw: bytes, inactive: Sequence[SourceSpan], *, whole: bool
+) -> Iterator[Mention]:
     """Mentions in a C file; with ``whole``, the file is inactive code from start to end."""
-    raw = read_source(path)
     code = blank(raw)
     lines = _LineIndex(code)
     asm_kind = MentionKind.INACTIVE if whole else MentionKind.ASM
