@@ -85,6 +85,14 @@ zeroref init --from-ccs .
 
 Bu komut CCS ayarlarını okuyup aynı klasöre `zeroref.toml` dosyasını yazar. Ekrana gelen `warning:` satırlarını not alın; ne anlama geldikleri "Sorun çıkarsa" bölümündedir.
 
+`init`, projenin kullandığı C2000Ware'i CCS'in ürünleri kurduğu `C:\ti` klasöründe ve onun bir alt klasöründe (örneğin `C:\ti\c2000`) arar. Bulduğu her ürün için `found C2000WARE 5.04.00.00 in C:\ti\c2000\C2000Ware_5_04_00_00` gibi bir satır yazar ve C2000Ware klasörünü `zeroref.toml` dosyasına kendisi ekler. C2000Ware başka bir yerde kuruluysa, kurulu olduğu klasörün bir üst klasörünü verin:
+
+```powershell
+zeroref init --from-ccs . --product-root D:\ti
+```
+
+Daha önce oluşturulmuş bir `zeroref.toml` bu aramadan yararlanmaz. Dosyayı `zeroref init --from-ccs . --force` ile yeniden oluşturun; bu komut dosyaya elle yaptığınız değişiklikleri siler.
+
 **Adım 3: Analizi çalıştırın.**
 
 ```powershell
@@ -144,10 +152,11 @@ Ekranda görülen mesaja göre yapılacaklar:
 | Mesaj | Ne yapılmalı |
 | --- | --- |
 | `SysConfig output not found for <configuration>; build the project in CCS once ...` | O configuration'ı CCS'te derleyip `zeroref analyze` komutunu yeniden çalıştırın. Hiç kullanılmayan bir configuration ise `zeroref.toml` içindeki bloğunu silebilirsiniz. |
-| `the project uses CCS products (...); include paths and symbols they add were not imported` veya `${COM_TI_..._INCLUDE_PATH} is set by a CCS product and was not imported` | Bilgi amaçlıdır: CCS ürünlerinin (C2000Ware, SysConfig) eklediği include yolları otomatik aktarılamıyor. Analiz bir header bulamazsa bir alt satıra bakın. |
-| `error: 'driverlib.h' file not found` ve `analiz KISITLI (DEGRADED)` | Eksik header. Dosyayı C2000Ware klasöründe arayın (örneğin Windows Gezgini ile `C:\ti\c2000` içinde). Bulunduğu klasörü `zeroref.toml` içinde **her** `[[projects.configurations]]` bloğunun `include_dirs` listesine ekleyin (örnek aşağıda). |
+| `the project uses CCS products (...); include paths and symbols they add were not imported` veya `${COM_TI_..._INCLUDE_PATH} is set by a CCS product and was not imported` | `init`, parantez içindeki CCS ürününü (örneğin C2000Ware ya da SysConfig) bu bilgisayarda bulamadı; ürünün eklediği include yolları aktarılmadı. Analiz bir header bulamazsa aşağıdaki satırlara bakın. |
+| `CCS product C2000WARE <sürüm> was not found ...` veya `... is installed in more than one folder ...` | Proje, C2000Ware'in bu sürümüyle derleniyor ama `init` o sürümü bulamadı ya da birden çok klasörde buldu. Mesajda kurulu sürümler varsa, `zeroref.toml` başındaki `[variables]` bölümünde her biri için `# COM_TI_C2000WARE_INSTALL_DIR = "..."` biçiminde bir yorum satırı hazırdır. Kullanılacak satırın başındaki `# ` işaretini silin; yalnızca bir satırı açın. Hiç kurulu sürüm yazmıyorsa ya da C2000Ware başka bir klasördeyse dosyayı `--product-root` ile yeniden oluşturun (bkz. "Kendi CCS projesinde çalıştırma", Adım 2). |
+| `error: 'driverlib.h' file not found` ve `analiz KISITLI (DEGRADED)` | Eksik header. `init` çıktısında `found C2000WARE ...` satırı yoksa önce bir üst satırdaki adımı uygulayın. Hata hâlâ sürüyorsa dosyayı C2000Ware klasöründe arayın (örneğin Windows Gezgini ile `C:\ti\c2000` içinde). Bulunduğu klasörü `zeroref.toml` içinde **her** `[[projects.configurations]]` bloğunun `include_dirs` listesine ekleyin (örnek aşağıda). |
 | `variable <AD> points to <yol>, which does not exist on this computer` | `zeroref.toml` başındaki `[variables]` bölümünde o değişkenin değerini bu bilgisayardaki doğru klasörle değiştirin. |
-| `unresolved variables in zeroref.toml (define them in [variables] or in the environment)` | Listede adı geçen değişkeni `[variables]` bölümüne ekleyin, örneğin `AD = "C:/ti/c2000/C2000Ware_5_04_00_00"`. |
+| `unresolved variables in zeroref.toml (define them in [variables] or in the environment)` | Listede adı geçen değişkeni `[variables]` bölümüne ekleyin, örneğin `AD = "C:/ti/c2000/C2000Ware_5_04_00_00"`. `COM_TI_C2000WARE_INSTALL_DIR`, C2000Ware'in kurulu olduğu klasördür. |
 | `zeroref` komutu tanınmıyor | `uv tool update-shell` komutunu çalıştırıp PowerShell'i yeniden açın. |
 
 **Eksik header klasörünü ekleme örneği.** `init`'in yazdığı satırlar kalır; yeni klasör listenin sonuna eklenir. Aynı ekleme her configuration bloğunda yapılır:
