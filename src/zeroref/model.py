@@ -215,6 +215,14 @@ class LayoutSignal:
 
 
 @dataclass(frozen=True, slots=True)
+class WholeRead:
+    """A struct or union read as a value, which reads every member it holds."""
+
+    record_id: str
+    span: SourceSpan
+
+
+@dataclass(frozen=True, slots=True)
 class WholeObjectUse:
     """A record, or a pointer to it, handed where its members may be read unseen."""
 
@@ -265,6 +273,7 @@ class TranslationUnitFacts:
     inactive_ranges: tuple[SourceSpan, ...]
     diagnostics: tuple[ParseDiagnostic, ...]
     whole_object_uses: tuple[WholeObjectUse, ...] = ()
+    whole_reads: tuple[WholeRead, ...] = ()
     lost_mentions: tuple[LostMention, ...] = ()
 
 

@@ -18,6 +18,9 @@ _ARRAY_TYPES = frozenset(
         TypeKind.DEPENDENTSIZEDARRAY,
     }
 )
+_RETURN = CursorKind.RETURN_STMT
+# Expressions whose first operand is the object, or the pointer, they select a part of.
+_PART_SELECTORS = frozenset({CursorKind.MEMBER_REF_EXPR, CursorKind.ARRAY_SUBSCRIPT_EXPR})
 _UNARY_ACCESS: dict[int, AccessKind] = {
     UnaryOperator.POST_INCREMENT: AccessKind.READ_WRITE,
     UnaryOperator.POST_DECREMENT: AccessKind.READ_WRITE,
@@ -79,6 +82,57 @@ def _access(path: Sequence[Frame]) -> AccessKind:
         # Anything else that uses an array as a pointer gives its address away.
         return AccessKind.ADDRESS if subject_is_array and access is AccessKind.READ else access
     return AccessKind.ADDRESS if subject_is_array else AccessKind.READ
+
+
+def value_read(path: Sequence[Frame]) -> Cursor | None:
+    """The value that the expression at ``path[-1]`` is part of, if that value is read.
+
+    The value is the expression itself or what is selected around it: a
+    member, an element, or the object that a pointer made from it points to,
+    such as ``*p++``, ``*(T *)buffer`` or ``*get()``. None if that value is
+    written, has its address taken or is discarded, or if error recovery
+    dropped what the code does with it.
+    """
+    selected = subject = path[-1]
+    access = AccessKind.READ
+    for position in range(len(path) - 2, -1, -1):
+        parent = path[position]
+        if parent.kind is None or parent.kind in _TRANSPARENT:
+            # In C only error recovery gives an expression a dependent type.
+            if parent.cursor.type.kind == TypeKind.DEPENDENT:
+                return None
+            subject = parent
+            continue
+        is_first = subject.index == 0
+        if (is_first and _selects_part(parent)) or _is_pointer(parent.cursor.type):
+            selected = subject = parent
+            continue
+        if _discards(parent):
+            return None
+        access = _operator_access(parent, is_first=is_first)
+        break
+    return selected.cursor if access is AccessKind.READ else None
+
+
+def _is_pointer(value_type: Type) -> bool:
+    return bool(value_type.get_canonical().kind == TypeKind.POINTER)
+
+
+def _discards(parent: Frame) -> bool:
+    """True if ``parent`` drops the value of its operand unread."""
+    # A record is never a condition, so a statement other than return only
+    # evaluates it for nothing, as does a cast to void.
+    if parent.kind == CursorKind.CSTYLE_CAST_EXPR:
+        return bool(parent.cursor.type.get_canonical().kind == TypeKind.VOID)
+    return parent.kind is not None and parent.kind != _RETURN and bool(parent.kind.is_statement())
+
+
+def _selects_part(parent: Frame) -> bool:
+    """True if ``parent`` picks a part of its first operand, or what it points to."""
+    if parent.kind in _PART_SELECTORS:
+        return True
+    is_unary = parent.kind == CursorKind.UNARY_OPERATOR
+    return is_unary and capi().unary_operator(parent.cursor) == UnaryOperator.DEREFERENCE
 
 
 def _selects_element(parent: Frame, subject: Frame, *, subject_is_array: bool) -> bool:
