@@ -15,6 +15,11 @@ from zeroref.baseline import load_baseline, split_new, write_baseline
 from zeroref.config.ccs_import import import_ccs_projects
 from zeroref.config.ccs_render import SOURCE_TREE_HEADER, render_config_toml
 from zeroref.config.loader import CONFIG_FILE_NAME, load_config
+from zeroref.config.products import (
+    InstalledProduct,
+    default_product_roots,
+    find_installed_products,
+)
 from zeroref.config.schema import WorkspaceConfig
 from zeroref.config.source_init import scan_source_tree
 from zeroref.errors import (
@@ -88,6 +93,17 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="FILE",
         help=f"configuration file to write (default: {CONFIG_FILE_NAME} in the current folder); "
         "its folder must contain every project and is the folder scanned without --from-ccs",
+    )
+    init.add_argument(
+        "--product-root",
+        dest="product_roots",
+        action="append",
+        type=Path,
+        default=[],
+        metavar="DIR",
+        help="with --from-ccs, also search this folder for TI products such as C2000Ware, "
+        "before the default ones (C:\\ti on Windows, ~/ti and /Applications/ti elsewhere); "
+        "can be given more than once",
     )
     init.add_argument("--force", action="store_true", help="overwrite an existing file")
     _add_analyze_parser(commands)
@@ -207,11 +223,16 @@ def run_guarded(command: Callable[[], int], *, debug: bool) -> int:
 
 def init_workspace(args: argparse.Namespace) -> int:
     """Write a configuration for CCS projects or the source tree and report what needs attention."""
+    if args.product_roots and not args.ccs_paths:
+        raise ConfigError("--product-root is only used with --from-ccs")
     output: Path = (args.output or Path(CONFIG_FILE_NAME)).resolve()
     if output.exists() and not args.force:
         raise ConfigError(f"{output} already exists; use --force to overwrite it")
     if args.ccs_paths:
-        projects = [project for path in args.ccs_paths for project in import_ccs_projects(path)]
+        installed = _installed_products(args.product_roots)
+        projects = [
+            project for path in args.ccs_paths for project in import_ccs_projects(path, installed)
+        ]
         text = render_config_toml(projects, output.parent)
     else:
         projects = [scan_source_tree(output.parent, args.core)]
@@ -235,6 +256,17 @@ def init_workspace(args: argparse.Namespace) -> int:
             f"note: edit the configuration before the first run:\n{error.message}", file=sys.stderr
         )
     return ExitCode.OK
+
+
+def _installed_products(extra_roots: Sequence[Path]) -> tuple[InstalledProduct, ...]:
+    """Find the TI products CCS projects may use, as CCS would, and say what was found."""
+    roots = [*extra_roots, *default_product_roots()]
+    installed = find_installed_products(roots)
+    for product in installed:
+        print(f"found {product.name} {product.version} in {product.root}")
+    if not installed:
+        print(f"no TI products found in {', '.join(str(root) for root in roots)}")
+    return installed
 
 
 def analyze_workspace(args: argparse.Namespace) -> int:
