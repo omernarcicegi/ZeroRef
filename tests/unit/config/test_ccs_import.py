@@ -4,6 +4,7 @@ from pathlib import Path
 import pytest
 
 from zeroref.config.ccs_import import ImportedConfiguration, ImportedProject, import_ccs_projects
+from zeroref.config.products import InstalledProduct
 from zeroref.errors import CcsImportError
 from zeroref.model import Core
 
@@ -573,3 +574,113 @@ def test_relative_include_path_is_relative_to_the_build_folder(ccs: Path) -> Non
     project = import_one(ccs / "workspace/cpu1_app")
 
     assert configurations(project)["CPU1_RAM"].include_dirs[1] == "${PROJECT_ROOT}/inc"
+
+
+INSTALL_DIR = "COM_TI_C2000WARE_INSTALL_DIR"
+
+
+def installed(root: Path, version: str, folder: str = "") -> InstalledProduct:
+    path = root / (folder or f"C2000Ware_{version.replace('.', '_')}")
+    path.mkdir(parents=True)
+    return InstalledProduct("C2000WARE", version, path)
+
+
+@pytest.fixture
+def sdk_project(ccs: Path) -> Path:
+    """cpu1_app built with C2000Ware 5.02 from the folder CCS found it in."""
+    project = ccs / "workspace/cpu1_app"
+    edit(
+        project / ".project",
+        "file:/opt/ti/c2000/C2000Ware_5_02_00_00",
+        "$%7BCOM_TI_C2000WARE_INSTALL_DIR%7D",
+    )
+    edit(project / ".cproject", 'value="PRODUCTS="', 'value="PRODUCTS=C2000WARE:5.2.0.00;"')
+    return project
+
+
+def test_installed_product_gives_its_install_folder(sdk_project: Path, tmp_path: Path) -> None:
+    product = installed(tmp_path / "ti", "5.02.00.00")
+
+    (project,) = import_ccs_projects(sdk_project, installed=[product])
+
+    assert project.variables[INSTALL_DIR] == product.root.as_posix()
+    assert project.variables["C2000WARE_ROOT"] == f"${{{INSTALL_DIR}}}"
+
+
+def test_include_path_and_symbols_of_an_installed_product_add_nothing(
+    sdk_project: Path, tmp_path: Path
+) -> None:
+    product = installed(tmp_path / "ti", "5.02.00.00")
+
+    (project,) = import_ccs_projects(sdk_project, installed=[product])
+
+    assert (
+        "${COM_TI_C2000WARE_INCLUDE_PATH}" not in configurations(project)["CPU1_RAM"].include_dirs
+    )
+    assert project.warnings == ()
+    assert project.product_candidates == {}
+
+
+def test_product_of_another_version_is_offered_but_not_used(
+    sdk_project: Path, tmp_path: Path
+) -> None:
+    product = installed(tmp_path / "ti", "26.01.00.00")
+
+    (project,) = import_ccs_projects(sdk_project, installed=[product])
+
+    assert INSTALL_DIR not in project.variables
+    assert project.product_candidates == {INSTALL_DIR: (product,)}
+    assert has_warning(project, "C2000WARE 5.2.0.00", "26.01.00.00", INSTALL_DIR, "--product-root")
+    assert has_warning(project, "CCS products (C2000WARE)")
+    assert has_warning(project, "${COM_TI_C2000WARE_INCLUDE_PATH}")
+
+
+def test_product_installed_twice_is_not_chosen_between(sdk_project: Path, tmp_path: Path) -> None:
+    first = installed(tmp_path / "ti", "5.02.00.00")
+    second = installed(tmp_path / "other", "5.2", folder="c2000/C2000Ware_5_02_00_00")
+
+    (project,) = import_ccs_projects(sdk_project, installed=[first, second])
+
+    assert INSTALL_DIR not in project.variables
+    assert project.product_candidates == {INSTALL_DIR: (first, second)}
+    assert has_warning(project, "more than one folder", first.root.as_posix(), INSTALL_DIR)
+
+
+def test_product_that_is_not_installed_is_reported(sdk_project: Path) -> None:
+    (project,) = import_ccs_projects(sdk_project)
+
+    assert project.product_candidates == {}
+    assert has_warning(project, "C2000WARE 5.2.0.00", "not found", INSTALL_DIR, "--product-root")
+
+
+def test_install_folder_the_project_gives_is_kept(sdk_project: Path, tmp_path: Path) -> None:
+    own = f"<variable><name>{INSTALL_DIR}</name><value>file:/opt/sdk</value></variable>"
+    edit(sdk_project / ".project", "</variableList>", own + "</variableList>")
+
+    (project,) = import_ccs_projects(sdk_project, installed=[installed(tmp_path, "5.02.00.00")])
+
+    assert project.variables[INSTALL_DIR] == "/opt/sdk"
+    assert not has_warning(project, "--product-root")
+
+
+def test_install_folder_nothing_uses_is_left_out(ccs: Path, tmp_path: Path) -> None:
+    product = installed(tmp_path, "5.02.00.00")
+
+    (project,) = import_ccs_projects(ccs / "workspace/cm_app", installed=[product])
+
+    assert INSTALL_DIR not in project.variables
+    assert has_warning(project, "CCS products (sysconfig)")
+    assert not has_warning(project, "CCS product C2000WARE")
+
+
+def test_projectspec_product_without_a_version_takes_the_one_installed(
+    ccs: Path, tmp_path: Path
+) -> None:
+    spec = ccs / "examples/blinky/CCS/blinky.projectspec"
+    edit(spec, "-I${DLIB_ROOT}", "-I${SDK_ROOT}/driverlib")
+    product = installed(tmp_path, "26.01.00.00")
+
+    projects = import_ccs_projects(spec, installed=[product])
+
+    assert projects[0].variables[INSTALL_DIR] == product.root.as_posix()
+    assert "${SDK_ROOT}/driverlib" in configurations(projects[0])["CPU1_RAM"].include_dirs
