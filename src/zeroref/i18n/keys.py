@@ -42,6 +42,8 @@ class MessageKey(StrEnum):
     FILTER_FILE = "filter_file"
     FILTER_ALL = "filter_all"
     SHOWN = "shown"
+    THEME_DARK = "theme_dark"
+    THEME_LIGHT = "theme_light"
     CERTAIN = "certain"
     UNCERTAIN = "uncertain"
     AUTOMATIC = "automatic"

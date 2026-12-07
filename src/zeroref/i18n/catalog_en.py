@@ -50,6 +50,8 @@ MESSAGES = {
     MessageKey.FILTER_FILE: "File",
     MessageKey.FILTER_ALL: "all",
     MessageKey.SHOWN: "Shown",
+    MessageKey.THEME_DARK: "Dark theme",
+    MessageKey.THEME_LIGHT: "Light theme",
     MessageKey.CERTAIN: "certain",
     MessageKey.UNCERTAIN: "uncertain",
     MessageKey.AUTOMATIC: "automatic",

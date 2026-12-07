@@ -81,7 +81,7 @@ def test_source_text_that_looks_like_markup_is_escaped(ws: Workspace) -> None:
     html = render(ws, unit(ws))
 
     assert "&lt;/script&gt;&lt;script&gt;alert(1)&lt;/script&gt;" in html
-    assert html.count("<script") == 1  # the report's own filter script
+    assert html.count("<script") == OWN_SCRIPTS
 
 
 def test_two_runs_give_the_same_bytes(ws: Workspace) -> None:
@@ -145,6 +145,46 @@ def test_a_limited_report_names_its_scope_with_the_totals(ws: Workspace) -> None
     html = render(ws, unit(ws), scope=report_scope(["main.c"], [], ws.root))
 
     assert re.search(r'<ul class="totals">\s*<li>report scope: included: main.c</li>', html)
+
+
+OWN_SCRIPTS = 2  # the filters and the theme button
+THEME_BUTTON = re.compile(r'<button id="theme" class="theme" type="button"([^>]*)>([^<]*)</button>')
+DARK_COLORS = re.compile(r"\{\s*color-scheme: dark;([^}]*)\}")
+
+
+@pytest.mark.parametrize(
+    ("lang", "light", "dark"),
+    [(Language.EN, "Light theme", "Dark theme"), (Language.TR, "Açık tema", "Koyu tema")],
+)
+def test_a_theme_button_names_both_themes_and_stays_hidden_until_its_script_runs(
+    ws: Workspace, lang: Language, light: str, dark: str
+) -> None:
+    # The script names the theme a click switches to; without scripts the
+    # report still follows the theme of the system.
+    button = THEME_BUTTON.search(render(ws, unit(ws), lang=lang))
+
+    assert button is not None
+    assert (button.group(1), button.group(2)) == (
+        f' data-light="{light}" data-dark="{dark}" hidden',
+        dark,
+    )
+
+
+def test_a_report_without_findings_has_the_theme_button_and_its_script(ws: Workspace) -> None:
+    html = render(ws, Unit())
+
+    assert THEME_BUTTON.search(html) is not None
+    assert 'getElementById("theme")' in html
+
+
+def test_the_button_and_the_system_give_the_same_dark_colors(ws: Workspace) -> None:
+    html = render(ws, unit(ws))
+
+    system, chosen = DARK_COLORS.findall(html)
+
+    assert '@media (prefers-color-scheme: dark) {\n  :root:not([data-theme="light"]) {' in html
+    assert ':root[data-theme="dark"] {' in html
+    assert system.split() == chosen.split()
 
 
 def test_parse_diagnostics_are_in_a_folded_section_with_their_count(ws: Workspace) -> None:
