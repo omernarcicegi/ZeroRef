@@ -40,7 +40,7 @@ MESSAGES = {
     MessageKey.PROJECTS: "Projeler",
     MessageKey.CONFIGURATIONS: "Derleme konfigürasyonları",
     MessageKey.TRANSLATION_UNITS: "Derleme birimleri",
-    MessageKey.DIAGNOSTICS: "Hatalar ve uyarılar",
+    MessageKey.DIAGNOSTICS_SECTION: "Hatalar ve uyarılar ({count})",
     MessageKey.FILTER_RULE: "Kural",
     MessageKey.FILTER_CONFIDENCE: "Güven",
     MessageKey.FILTER_RISK: "Risk",

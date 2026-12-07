@@ -139,6 +139,25 @@ def test_degraded_report_lists_the_parse_errors(ws: Workspace) -> None:
     assert "DEGRADED" in html
 
 
+def test_parse_diagnostics_are_in_a_folded_section_with_their_count(ws: Workspace) -> None:
+    html = render(ws, Unit(diagnostics=(error(),)))
+
+    block = re.search(
+        r'<details class="diagnostics-block"([^>]*)>\s*<summary>([^<]*)</summary>', html
+    )
+    assert block is not None
+    assert (block.group(1), block.group(2)) == ("", "Errors and warnings (1)")
+    assert "fatal error: &#39;board.h&#39; file not found" in html
+
+
+def test_turkish_section_of_parse_diagnostics(ws: Workspace) -> None:
+    html = render(
+        ws, Unit(diagnostics=(error(), error("'pins.h' file not found"))), lang=Language.TR
+    )
+
+    assert "<summary>Hatalar ve uyarılar (2)</summary>" in html
+
+
 def test_symbols_that_could_not_be_evaluated_are_in_a_folded_section(ws: Workspace) -> None:
     invalid = decl(
         ws.span("main.c", "unusedGlobal"),

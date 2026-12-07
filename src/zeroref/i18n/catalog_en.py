@@ -40,7 +40,7 @@ MESSAGES = {
     MessageKey.PROJECTS: "Projects",
     MessageKey.CONFIGURATIONS: "Build configurations",
     MessageKey.TRANSLATION_UNITS: "Translation units",
-    MessageKey.DIAGNOSTICS: "Errors and warnings",
+    MessageKey.DIAGNOSTICS_SECTION: "Errors and warnings ({count})",
     MessageKey.FILTER_RULE: "Rule",
     MessageKey.FILTER_CONFIDENCE: "Confidence",
     MessageKey.FILTER_RISK: "Risk",

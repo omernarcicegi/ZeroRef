@@ -32,7 +32,7 @@ class MessageKey(StrEnum):
     PROJECTS = "projects"
     CONFIGURATIONS = "configurations"
     TRANSLATION_UNITS = "translation_units"
-    DIAGNOSTICS = "diagnostics"
+    DIAGNOSTICS_SECTION = "diagnostics_section"
     FILTER_RULE = "filter_rule"
     FILTER_CONFIDENCE = "filter_confidence"
     FILTER_RISK = "filter_risk"
