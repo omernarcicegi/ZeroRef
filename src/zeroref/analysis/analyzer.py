@@ -82,6 +82,8 @@ def _outcome(
     references = index.references(symbol.symbol_id)
     if any(_is_use(index, item) for item in references) or _named_in_text(index, symbol.name):
         return None
+    if _read_unnamed(index, symbol):
+        return None
     writes = _unique(item.span for item in references if item.access in WRITES)
     rule = rules.write_only if writes else rules.unused
     if rule not in policy.enabled_rules or _kept(index, policy, declarations, rule):
@@ -107,7 +109,7 @@ def _finding(
     rule: RuleId,
     writes: tuple[SourceSpan, ...],
 ) -> Finding:
-    uncertainty = _uncertainty(index, symbol, declarations, rule)
+    uncertainty = _uncertainty(index, symbol, declarations)
     risks = _risks(index, symbol, declarations)
     manual_reasons = tuple(str(item) for item in (*risks, *uncertainty))
     return Finding(
@@ -153,11 +155,25 @@ def _is_use(index: SymbolIndex, reference: Reference) -> bool:
     return index.role_of(reference.span.start.path) not in _REPORTED_ROLES
 
 
+def _read_unnamed(index: SymbolIndex, symbol: SymbolDecl) -> bool:
+    """True if code reads the member without naming it.
+
+    It does in a read of its whole record, or through a member of another
+    union alternative that shares its storage.
+    """
+    if symbol.record_id is not None and index.is_read_whole(symbol.record_id):
+        return True
+    return any(_may_be_read(index, other) for other in index.storage_shared_with(symbol.symbol_id))
+
+
 def _may_be_read(index: SymbolIndex, member_id: str) -> bool:
     if any(item.access not in WRITES for item in index.references(member_id)):
         return True
-    # Code that the preprocessor skipped, as in a build not configured, may read it.
+    # Assembly may read it, and so may code that the preprocessor skipped, as in
+    # a build not configured.
     name = index.declarations(member_id)[0].name
+    if _named_in_text(index, name):
+        return True
     return any(item.member_access for item in index.mentions(name, _INACTIVE))
 
 
@@ -168,7 +184,7 @@ def _named_in_text(index: SymbolIndex, name: str) -> bool:
 
 
 def _uncertainty(
-    index: SymbolIndex, symbol: SymbolDecl, declarations: tuple[SymbolDecl, ...], rule: RuleId
+    index: SymbolIndex, symbol: SymbolDecl, declarations: tuple[SymbolDecl, ...]
 ) -> tuple[Uncertainty, ...]:
     found: list[Uncertainty] = []
     inactive = index.mentions(symbol.name, _INACTIVE)
@@ -178,14 +194,6 @@ def _uncertainty(
         found.append(Uncertainty.INACTIVE_MENTION)
     if any(SymbolAttribute.MACRO_GENERATED in item.attributes for item in declarations):
         found.append(Uncertainty.MACRO_GENERATED)
-    if symbol.record_id is not None and index.is_read_out_of_sight(symbol.record_id):
-        found.append(Uncertainty.WHOLE_OBJECT_USE)
-    # What is written may be read through a member of another union alternative.
-    # A member that is never named stays surely unused whatever its storage holds.
-    if rule is RuleId.WRITE_ONLY_MEMBER and any(
-        _may_be_read(index, other) for other in index.storage_shared_with(symbol.symbol_id)
-    ):
-        found.append(Uncertainty.READ_THROUGH_UNION)
     if index.degraded:
         found.append(Uncertainty.DEGRADED)
     return tuple(found)

@@ -123,10 +123,6 @@ class Uncertainty(StrEnum):
     INACTIVE_MENTION = "inactive-mention"
     DEGRADED = "degraded"
     MACRO_GENERATED = "macro-generated"
-    # The record goes whole where its member reads cannot be seen.
-    WHOLE_OBJECT_USE = "whole-object-use"
-    # Another member of a union shares the storage written and is read.
-    READ_THROUGH_UNION = "read-through-union"
 
 
 class UnevaluatedReason(StrEnum):

@@ -14,6 +14,7 @@ from tests.builders import (
     record_id,
     ref,
     signal,
+    whole_read,
     workspace,
 )
 from zeroref.errors import SourceReadError
@@ -25,6 +26,7 @@ from zeroref.model import (
     SymbolAttribute,
     SymbolDecl,
     SymbolKind,
+    WholeObjectUse,
 )
 from zeroref.suppression import KeepMarker
 from zeroref.text_scan import MentionKind
@@ -269,6 +271,56 @@ def test_the_reasons_of_a_record_reach_the_records_it_contains(tmp_path: Path) -
         LayoutReason.SIZEOF_TYPE,
         LayoutReason.OFFSETOF,
     }
+
+
+def test_a_record_read_whole_reads_the_records_it_holds_by_value(tmp_path: Path) -> None:
+    ws = workspace(
+        tmp_path,
+        {"nest.h": "struct Outer { struct Mid mid; };\nstruct Mid { struct Inner inner; };\n"},
+    )
+    mid = decl(
+        ws.span("nest.h", "mid;"),
+        "Outer::mid",
+        SymbolKind.MEMBER,
+        record_id=record_id("Outer"),
+        type_record_id=record_id("Mid"),
+    )
+    inner = decl(
+        ws.span("nest.h", "inner;"),
+        "Mid::inner",
+        SymbolKind.MEMBER,
+        record_id=record_id("Mid"),
+        type_record_id=record_id("Inner"),
+    )
+    # Inner is also read on its own, so the records reach it twice.
+    reads = (
+        whole_read("Mid", ws.span("nest.h", "Mid")),
+        whole_read("Inner", ws.span("nest.h", "Inner")),
+    )
+
+    index = build_index(ws, Unit((inner, mid), whole_reads=reads))
+
+    assert [index.is_read_whole(record_id(name)) for name in ("Outer", "Mid", "Inner")] == [
+        False,
+        True,
+        True,
+    ]
+
+
+@pytest.mark.parametrize(
+    ("callee_id", "read_whole"),
+    [(None, True), ("c:@run", False), ("c:@missing", True)],
+    ids=["unseen", "a function with a body", "a function without a body"],
+)
+def test_a_record_handed_where_its_reads_cannot_be_seen_is_read_whole(
+    ws: Workspace, callee_id: str | None, read_whole: bool
+) -> None:
+    run = decl(ws.span("main.c", "run"), "run", SymbolKind.FUNCTION)
+    use = WholeObjectUse(record_id("T"), ws.span("main.c", "regs.beta"), callee_id)
+
+    index = build_index(ws, Unit((beta(ws), run), whole_object_uses=(use,)))
+
+    assert index.is_read_whole(record_id("T")) is read_whole
 
 
 def test_inactive_ranges_of_all_units_are_collected_by_file(ws: Workspace) -> None:

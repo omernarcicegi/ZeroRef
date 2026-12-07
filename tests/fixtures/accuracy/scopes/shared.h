@@ -32,13 +32,13 @@ typedef struct
 
 typedef struct
 {
-    uint16_t a;             /* zr-expect: write-only-member uncertain */
-    uint16_t b;             /* zr-expect: write-only-member uncertain */
+    uint16_t a;             /* compared whole by memcmp */
+    uint16_t b;             /* compared whole by memcmp */
 } Pair_t;
 
 typedef union
 {
-    float asFloat;          /* zr-expect: write-only-member uncertain */
+    float asFloat;          /* read back through asBits */
     uint32_t asBits;
 } FloatBits_t;
 

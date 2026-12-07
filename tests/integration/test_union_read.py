@@ -1,8 +1,8 @@
-"""A union member whose storage is read through another member is not surely write-only.
+"""A union member whose storage is read through another alternative is not reported.
 
 Writing ``flags.bit.a`` and reading ``flags.all`` reads the bit just written,
-so its finding needs a manual check. Members in the same alternative of the
-union do not share storage and stay certain.
+and reading ``flags.all`` reads ``flags.bit.b`` too, though no code names it.
+Members in the same alternative of the union do not share storage.
 """
 
 from pathlib import Path
@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from tests.integration.test_pipeline import workspace
-from zeroref.model import Confidence, Fixability, RuleId, Uncertainty
+from zeroref.model import Confidence, Fixability, RuleId
 from zeroref.pipeline import run_analysis
 
 HEADER = """\
@@ -92,6 +92,10 @@ READ_THROUGH_ANOTHER_MEMBER = {
         "Tagged::f",
         "Tagged t;\nint main(void) { t.f = 1; return t.i; }\n",
     ),
+    "another member named by inline assembly text": (
+        "Flags::bit::a",
+        'Flags f;\nint main(void) { f.bit.a = 1; __asm(" MOV AL,@all"); return 0; }\n',
+    ),
     "an anonymous struct in the union": (
         "Halves::lo",
         "Halves h;\nint main(void) { h.lo = 1; return (int)h.all; }\n",
@@ -116,14 +120,10 @@ READ_THROUGH_ANOTHER_MEMBER = {
     READ_THROUGH_ANOTHER_MEMBER.values(),
     ids=READ_THROUGH_ANOTHER_MEMBER.keys(),
 )
-def test_member_read_through_another_member_is_uncertain(
+def test_member_read_through_another_member_is_not_reported(
     tmp_path: Path, member: str, body: str
 ) -> None:
-    assert outcome(tmp_path, body)[member] == (
-        RuleId.WRITE_ONLY_MEMBER,
-        Confidence.UNCERTAIN,
-        Fixability.MANUAL,
-    )
+    assert member not in outcome(tmp_path, body)
 
 
 NOT_READ_THROUGH_ANOTHER_MEMBER = {
@@ -176,24 +176,13 @@ def test_member_not_read_through_another_member_stays_certain(
     assert (rule, confidence) == (RuleId.WRITE_ONLY_MEMBER, Confidence.CERTAIN)
 
 
-def test_unused_member_stays_certain_when_another_member_is_read(tmp_path: Path) -> None:
-    # No code names it, which stays true; its layout risk already needs a manual check.
+def test_unused_member_is_not_reported_when_another_alternative_is_read(tmp_path: Path) -> None:
     body = "Flags f;\nint main(void) { f.bit.a = 1; return f.all; }\n"
 
-    assert outcome(tmp_path, body)["Flags::bit::b"] == (
-        RuleId.UNUSED_MEMBER,
-        Confidence.CERTAIN,
-        Fixability.MANUAL,
-    )
+    assert "Flags::bit::b" not in outcome(tmp_path, body)
 
 
-def test_the_reason_is_named(tmp_path: Path) -> None:
-    files = {
-        "types.h": HEADER,
-        "main.c": '#include "types.h"\nFlags f;\nint main(void) { f.bit.a = 1; return f.all; }\n',
-    }
+def test_unused_member_is_reported_when_only_its_own_alternative_is_read(tmp_path: Path) -> None:
+    body = "Flags f;\nint main(void) { f.all = 1; f.bit.a = 1; return f.bit.a; }\n"
 
-    run = run_analysis(workspace(tmp_path, files), workers=1)
-
-    [finding] = [item for item in run.result.findings if item.symbol.name == "a"]
-    assert finding.uncertainty == (Uncertainty.READ_THROUGH_UNION,)
+    assert outcome(tmp_path, body)["Flags::bit::b"][0] is RuleId.UNUSED_MEMBER

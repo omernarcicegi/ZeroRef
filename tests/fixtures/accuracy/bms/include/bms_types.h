@@ -28,8 +28,8 @@ typedef union
     {
         uint16_t overVoltage : 1;
         uint16_t underVoltage : 1;
-        uint16_t overTemp : 1;      /* zr-expect: write-only-member uncertain */
-        uint16_t shortCircuit : 1;  /* zr-expect: unused-member manual */
+        uint16_t overTemp : 1;      /* read back through all */
+        uint16_t shortCircuit : 1;  /* never named, but read through all */
         uint16_t rsvd : 12;
     } bit;
 } Faults_t;
