@@ -146,7 +146,7 @@ Belirsizliğin nedenleri:
 
 | Etiket | Anlamı |
 | --- | --- |
-| `layout-sensitive(<neden>)` | Üye, bellekteki düzeni önemli olan bir struct'ta; kaldırmak diğer üyelerin yerini değiştirebilir. Neden, düzenin neden önemli olduğunu söyler; örneğin `union`, `bitfield`, `volatile`, `section` (`#pragma DATA_SECTION` ile yerleştirilmiş) ya da `pointer-cast`. |
+| `layout-sensitive(<neden>)` | Sembolün bellekteki yeri ya da düzeni önemli. Bir struct üyesini kaldırmak diğer üyelerin yerini değiştirebilir. Parantez içindeki neden bunun nedenini söyler, örneğin `union`, `bitfield`, `volatile` ya da `pointer-cast`. `section`, değişkenin ya da struct'ın `#pragma DATA_SECTION` ile belirli bir bellek bölümüne yerleştirildiği anlamına gelir; global değişkenlerde de görülür. |
 | `volatile` | Değişkeni donanım ya da bir kesme okuyor olabilir. |
 | `brace-elision`, `in-macro` | Struct sırayla verilen değerlerle başlatılıyor; üyeyi kaldırırsanız bu değerleri de düzeltmeniz gerekir. |
 | `public-api` | Sembol, `zeroref.toml` dosyasındaki `public_api` ayarına giren bir dosyada; başka projeler kullanıyor olabilir. |
