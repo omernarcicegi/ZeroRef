@@ -4,7 +4,7 @@ import bisect
 import dataclasses
 import os
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -94,6 +94,8 @@ _NAMING_KINDS = frozenset(
     }
 )
 _MEMBER_OPERATORS = frozenset({".", "->"})
+# The names in the argument list of an attribute, as in "aligned(4)", are no uses.
+_ATTRIBUTE_KEYWORDS = frozenset({"__attribute__", "__attribute"})
 _OPEN_PARENTHESIS = "("
 _CLOSE_PARENTHESIS = ")"
 _SCOPE_SEPARATOR = "::"
@@ -269,7 +271,7 @@ class _Extractor:
             node.children = list(cursor.get_children())
             path.append(node)
             if self._has_errors and node.kind in _NAMING_KINDS:
-                self._note_name(cursor)
+                self._note_name(cursor, node.kind)
             visitor = self._visitors.get(node.kind) if node.kind is not None else None
             if visitor is None or visitor(node, path):
                 pending.extend(
@@ -641,11 +643,15 @@ class _Extractor:
             }
         return self._merged_extents
 
-    def _note_name(self, cursor: Cursor) -> None:
+    def _note_name(self, cursor: Cursor, kind: CursorKind) -> None:
         location = cursor.location
-        if location.file is not None:
-            path = self._file(location.file.name).path
-            self._named_at.add((path, location.offset, str(cursor.spelling)))
+        if location.file is None:
+            return
+        name = str(cursor.spelling)
+        if kind == CursorKind.TYPE_REF:
+            # Clang spells a reference to a tag with its keyword, as "struct Tag".
+            name = name.rpartition(" ")[2]
+        self._named_at.add((self._file(location.file.name).path, location.offset, name))
 
     def _lost_mentions(self, inactive_ranges: tuple[SourceSpan, ...]) -> tuple[LostMention, ...]:
         found: dict[tuple[str, str, int], LostMention] = {}
@@ -686,9 +692,8 @@ class _Extractor:
         expansions = self._expansion_extents().get(path)
         lost: list[LostMention] = []
         previous = ""
-        for token in self._tu.get_tokens(extent=self._tu.get_extent(name, (0, len(source)))):
-            if token.kind == TokenKind.COMMENT:
-                continue
+        tokens = self._tu.get_tokens(extent=self._tu.get_extent(name, (0, len(source))))
+        for token in _outside_attributes(tokens):
             spelling = str(token.spelling)
             if token.kind == TokenKind.IDENTIFIER:
                 offset = int(token.location.offset)
@@ -718,8 +723,7 @@ class _Extractor:
         known = self._body_names.get(key)
         if known is not None:
             return known
-        tokens = [item for item in definition.get_tokens() if item.kind != TokenKind.COMMENT]
-        parameters, body = _macro_parts(tokens)
+        parameters, body = _macro_parts(list(_outside_attributes(definition.get_tokens())))
         names: list[tuple[str, bool]] = []
         previous = ""
         for token in body:
@@ -840,6 +844,29 @@ def _token_span(path: str, token: Token) -> SourceSpan:
     extent = token.extent
     start = SourcePos(path, extent.start.offset, extent.start.line, extent.start.column)
     return SourceSpan(start, extent.end.offset)
+
+
+def _outside_attributes(tokens: Iterable[Token]) -> Iterator[Token]:
+    """The tokens other than comments and attributes with their argument lists."""
+    depth = 0  # parentheses open in the attribute being skipped
+    in_attribute = False
+    for token in tokens:
+        spelling = token.spelling
+        if token.kind == TokenKind.COMMENT:
+            continue
+        if spelling in _ATTRIBUTE_KEYWORDS:
+            in_attribute, depth = True, 0
+        elif not in_attribute:
+            yield token
+        elif spelling == _OPEN_PARENTHESIS:
+            depth += 1
+        elif depth == 0:
+            # Code with errors may name an attribute without its list.
+            in_attribute = False
+            yield token
+        elif spelling == _CLOSE_PARENTHESIS:
+            depth -= 1
+            in_attribute = depth > 0
 
 
 def _macro_parts(tokens: list[Token]) -> tuple[set[str], list[Token]]:

@@ -82,6 +82,33 @@ def test_preprocessor_lines_and_inactive_code_lose_nothing(tmp_path: Path) -> No
     assert {item.span.start.line for item in facts.lost_mentions} == {11}
 
 
+def test_tag_names_and_attribute_arguments_lose_nothing(tmp_path: Path) -> None:
+    """Clang spells a reference to a tag with its keyword, as "struct Tag"."""
+    source = (
+        "struct Tag { int a; };\n"
+        "union U { int x; };\n"
+        "enum E { E_ONE };\n"
+        "struct Tag *gPtr;\n"
+        "union U gU;\n"
+        "enum E gE;\n"
+        "int gSize = sizeof(struct Tag);\n"
+        'int gAligned __attribute__((aligned(4), section(".ebss")));\n'
+        "void f(void) { gE = undefinedVar; }\n"
+    )
+
+    facts = extract_source(tmp_path, source)
+
+    assert {item.span.start.line for item in facts.lost_mentions} == {9}
+
+
+def test_an_attribute_without_its_list_hides_no_lost_names(tmp_path: Path) -> None:
+    facts = extract_source(tmp_path, "int gBroken __attribute__;\nint gNext = undefinedVar;\n")
+
+    assert ("undefinedVar", False) in {
+        (item.name, item.member_access) for item in facts.lost_mentions
+    }
+
+
 def test_a_macro_argument_is_lost_only_with_its_statement(tmp_path: Path) -> None:
     facts = extract_source(
         tmp_path, task("gOut = PLUS_ONE(gArg);", "gOut = PLUS_ONE(gArg) + undefinedVar;")
