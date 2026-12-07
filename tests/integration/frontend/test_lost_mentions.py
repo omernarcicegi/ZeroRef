@@ -109,6 +109,18 @@ def test_an_attribute_without_its_list_hides_no_lost_names(tmp_path: Path) -> No
     }
 
 
+def test_the_member_of_a_dropped_offsetof_is_named_as_a_member(tmp_path: Path) -> None:
+    source = (
+        "#include <stddef.h>\n"
+        "typedef struct { int gain; } Cfg_t;\n"
+        "int read(const char *buf) { return buf[offsetof(Cfg_t, gain)] + undefinedVar; }\n"
+    )
+
+    facts = extract_source(tmp_path, source)
+
+    assert ("gain", True) in {(item.name, item.member_access) for item in facts.lost_mentions}
+
+
 def test_a_macro_argument_is_lost_only_with_its_statement(tmp_path: Path) -> None:
     facts = extract_source(
         tmp_path, task("gOut = PLUS_ONE(gArg);", "gOut = PLUS_ONE(gArg) + undefinedVar;")

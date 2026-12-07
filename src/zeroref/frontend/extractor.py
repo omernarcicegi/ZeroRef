@@ -96,6 +96,9 @@ _NAMING_KINDS = frozenset(
 _MEMBER_OPERATORS = frozenset({".", "->"})
 # The names in the argument list of an attribute, as in "aligned(4)", are no uses.
 _ATTRIBUTE_KEYWORDS = frozenset({"__attribute__", "__attribute"})
+# The second argument of offsetof names a member, though no "." comes before it.
+_OFFSETOF_NAMES = frozenset({"offsetof", "__builtin_offsetof"})
+_ARGUMENT_SEPARATOR = ","
 _OPEN_PARENTHESIS = "("
 _CLOSE_PARENTHESIS = ")"
 _SCOPE_SEPARATOR = "::"
@@ -691,19 +694,15 @@ class _Extractor:
         )
         expansions = self._expansion_extents().get(path)
         lost: list[LostMention] = []
-        previous = ""
         tokens = self._tu.get_tokens(extent=self._tu.get_extent(name, (0, len(source))))
-        for token in _outside_attributes(tokens):
+        for token, member_access in _names(tokens):
             spelling = str(token.spelling)
-            if token.kind == TokenKind.IDENTIFIER:
-                offset = int(token.location.offset)
-                # The names of a macro use show up where the macro is used.
-                anchor = expansions.start_covering(offset) if expansions else None
-                seen = (path, offset if anchor is None else anchor, spelling) in self._named_at
-                if not seen and not skipped.cover(offset):
-                    span = _token_span(path, token)
-                    lost.append(LostMention(spelling, span, previous in _MEMBER_OPERATORS))
-            previous = spelling
+            offset = int(token.location.offset)
+            # The names of a macro use show up where the macro is used.
+            anchor = expansions.start_covering(offset) if expansions else None
+            seen = (path, offset if anchor is None else anchor, spelling) in self._named_at
+            if not seen and not skipped.cover(offset):
+                lost.append(LostMention(spelling, _token_span(path, token), member_access))
         return lost
 
     def _dropped_expansion_names(self, span: SourceSpan, definition: Cursor) -> list[LostMention]:
@@ -724,13 +723,11 @@ class _Extractor:
         if known is not None:
             return known
         parameters, body = _macro_parts(list(_outside_attributes(definition.get_tokens())))
-        names: list[tuple[str, bool]] = []
-        previous = ""
-        for token in body:
-            spelling = str(token.spelling)
-            if token.kind == TokenKind.IDENTIFIER and spelling not in parameters:
-                names.append((spelling, previous in _MEMBER_OPERATORS))
-            previous = spelling
+        names = [
+            (str(token.spelling), member_access)
+            for token, member_access in _names(body)
+            if token.spelling not in parameters
+        ]
         self._body_names[key] = names
         return names
 
@@ -844,6 +841,24 @@ def _token_span(path: str, token: Token) -> SourceSpan:
     extent = token.extent
     start = SourcePos(path, extent.start.offset, extent.start.line, extent.start.column)
     return SourceSpan(start, extent.end.offset)
+
+
+def _names(tokens: Iterable[Token]) -> Iterator[tuple[Token, bool]]:
+    """The identifiers among ``tokens``, each with whether it names a member."""
+    previous = ""
+    in_offsetof: list[bool] = []  # for each open parenthesis, whether offsetof opened it
+    for token in _outside_attributes(tokens):
+        spelling = str(token.spelling)
+        if token.kind == TokenKind.IDENTIFIER:
+            offsetof_member = (
+                previous == _ARGUMENT_SEPARATOR and bool(in_offsetof) and in_offsetof[-1]
+            )
+            yield token, previous in _MEMBER_OPERATORS or offsetof_member
+        elif spelling == _OPEN_PARENTHESIS:
+            in_offsetof.append(previous in _OFFSETOF_NAMES)
+        elif spelling == _CLOSE_PARENTHESIS and in_offsetof:
+            in_offsetof.pop()
+        previous = spelling
 
 
 def _outside_attributes(tokens: Iterable[Token]) -> Iterator[Token]:
