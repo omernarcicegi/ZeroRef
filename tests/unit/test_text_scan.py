@@ -15,7 +15,12 @@ def normalized(path: Path) -> str:
     return os.path.normcase(os.path.realpath(path))
 
 
-def source_set(root: Path, files: Mapping[str, bytes], excluded: Sequence[str] = ()) -> SourceSet:
+def source_set(
+    root: Path,
+    files: Mapping[str, bytes],
+    excluded: Sequence[str] = (),
+    other_configurations: Sequence[str] = (),
+) -> SourceSet:
     entries = []
     for name, raw in files.items():
         path = root / name
@@ -31,7 +36,12 @@ def source_set(root: Path, files: Mapping[str, bytes], excluded: Sequence[str] =
         public_api=(),
         build_directories=(),
     )
-    return SourceSet(files=tuple(entries), jobs=(), classifier=classifier)
+    return SourceSet(
+        files=tuple(entries),
+        jobs=(),
+        classifier=classifier,
+        other_configuration_files=tuple(root / name for name in other_configurations),
+    )
 
 
 def scan(
@@ -39,12 +49,13 @@ def scan(
     files: Mapping[str, bytes],
     inactive: Mapping[str, Sequence[tuple[int, int]]] | None = None,
     excluded: Sequence[str] = (),
+    other_configurations: Sequence[str] = (),
 ) -> MentionIndex:
     spans: dict[str, list[SourceSpan]] = {}
     for name, ranges in (inactive or {}).items():
         path = normalized(root / name)
         spans[path] = [SourceSpan(SourcePos(path, start, 1, 1), end) for start, end in ranges]
-    return scan_text_mentions(source_set(root, files, excluded), spans)
+    return scan_text_mentions(source_set(root, files, excluded, other_configurations), spans)
 
 
 def lines(found: Sequence[Mention]) -> list[tuple[MentionKind, int, int]]:
@@ -267,3 +278,29 @@ def test_a_file_that_disappears_is_named_in_the_error(tmp_path: Path, name: str)
 
     with pytest.raises(SourceReadError, match=name.replace(".", r"\.")):
         scan_text_mentions(sources, {})
+
+
+ONLY_IN_FLASH = b"""\
+#pragma RETAIN(kept)
+int f(void) { return counter + p->field; }
+#if LEVEL
+#endif
+void g(void) { asm(" MOVL XAR4,#_isrCount"); }
+"""
+
+
+def test_a_file_that_only_other_configurations_build_is_inactive_code(tmp_path: Path) -> None:
+    index = scan(tmp_path, {"flash.c": ONLY_IN_FLASH}, other_configurations=["flash.c"])
+
+    assert lines(index.mentions("counter")) == [(MentionKind.INACTIVE, 2, 22)]
+    assert [item.member_access for item in index.mentions("field")] == [True]
+    assert lines(index.mentions("kept")) == [(MentionKind.INACTIVE, 1, 16)]
+    assert lines(index.mentions("LEVEL")) == [(MentionKind.PP_DIRECTIVE, 3, 5)]
+
+
+def test_inline_assembly_of_such_a_file_is_inactive_code_too(tmp_path: Path) -> None:
+    index = scan(tmp_path, {"flash.c": ONLY_IN_FLASH}, other_configurations=["flash.c"])
+
+    expected = [(MentionKind.INACTIVE, 5, 33)]
+    assert lines(index.mentions("isrCount")) == expected
+    assert lines(index.mentions("_isrCount")) == expected

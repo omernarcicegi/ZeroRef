@@ -36,6 +36,7 @@ class Mention:
     pos: SourcePos
     pragma: str | None = None  # for PRAGMA, its name, such as "RETAIN"
     member_access: bool = False  # for INACTIVE, written after "." or "->"
+    in_assembler: bool = False  # written in assembler syntax, where C names may carry "_"
 
 
 _ALL_KINDS = frozenset(MentionKind)
@@ -77,8 +78,6 @@ _MEMBER_ACCESS = re.compile(rb"(?:\.|->)\s*\Z")
 # How far back to look for "." or "->" before a name in inactive code.
 _ACCESS_LOOKBEHIND = 64
 _ASSEMBLER_PREFIX = "_"
-# Mentions written in assembler syntax, where C names may carry the prefix.
-_ASSEMBLER_KINDS = frozenset({MentionKind.ASM, MentionKind.LINKER_CMD})
 # An inline assembly statement and the string literals that make up its code.
 _INLINE_ASM = re.compile(
     rb"(?<![\w$])(?:__asm__|__asm|asm)\s*(?:(?:volatile|__volatile__)\s*)?\("
@@ -101,8 +100,12 @@ class _LineIndex:
 def scan_text_mentions(
     source_set: SourceSet, inactive: Mapping[str, Sequence[SourceSpan]]
 ) -> MentionIndex:
-    """Mentions in the files of ``source_set`` and in the ``inactive`` ranges, by path."""
+    """Mentions in the files of ``source_set`` and in the ``inactive`` ranges, by path.
+
+    A source that only other build configurations compile is inactive code as a whole.
+    """
     by_name: dict[str, list[Mention]] = {}
+    unbuilt = {_normalized(path) for path in source_set.other_configuration_files}
     # Inactive ranges also come from headers outside the source set, so their
     # role is asked of the classifier.
     c_paths = {path for path in inactive if source_set.role_of(Path(path)) is not FileRole.EXCLUDED}
@@ -116,7 +119,7 @@ def scan_text_mentions(
         for mention in _text_mentions(path, _TEXT_KINDS[source.kind]):
             _add(by_name, mention)
     for path in sorted(c_paths):
-        for mention in _c_mentions(path, inactive.get(path, ())):
+        for mention in _c_mentions(path, inactive.get(path, ()), whole=path in unbuilt):
             _add(by_name, mention)
     return MentionIndex({name: tuple(found) for name, found in by_name.items()})
 
@@ -125,7 +128,7 @@ def _add(by_name: dict[str, list[Mention]], mention: Mention) -> None:
     by_name.setdefault(mention.name, []).append(mention)
     # The TI COFF ABI prefixes C names with an underscore.
     name = mention.name
-    if mention.kind in _ASSEMBLER_KINDS and name.startswith(_ASSEMBLER_PREFIX) and len(name) > 1:
+    if mention.in_assembler and name.startswith(_ASSEMBLER_PREFIX) and len(name) > 1:
         by_name.setdefault(name[1:], []).append(mention)
 
 
@@ -134,15 +137,19 @@ def _text_mentions(path: str, kind: MentionKind) -> Iterator[Mention]:
     code = blank(read_source(path), hidden)
     lines = _LineIndex(code)
     for match in _TEXT_NAME.finditer(code):
-        yield Mention(_name(match.group()), kind, lines.position(path, match.start()))
+        yield Mention(
+            _name(match.group()), kind, lines.position(path, match.start()), in_assembler=True
+        )
 
 
-def _c_mentions(path: str, inactive: Sequence[SourceSpan]) -> Iterator[Mention]:
+def _c_mentions(path: str, inactive: Sequence[SourceSpan], *, whole: bool) -> Iterator[Mention]:
+    """Mentions in a C file; with ``whole``, the file is inactive code from start to end."""
     raw = read_source(path)
     code = blank(raw)
     lines = _LineIndex(code)
-    yield from _inline_asm_mentions(path, raw, lines)
-    ranges = _merged(inactive)
+    asm_kind = MentionKind.INACTIVE if whole else MentionKind.ASM
+    yield from _inline_asm_mentions(path, raw, lines, asm_kind)
+    ranges = [(0, len(code))] if whole else _merged(inactive)
     conditions: list[tuple[int, int]] = []
     for directive in _DIRECTIVE.finditer(code):
         name, start = directive.group(1), directive.start()
@@ -164,7 +171,9 @@ def _c_mentions(path: str, inactive: Sequence[SourceSpan]) -> Iterator[Mention]:
             )
 
 
-def _inline_asm_mentions(path: str, raw: bytes, lines: _LineIndex) -> Iterator[Mention]:
+def _inline_asm_mentions(
+    path: str, raw: bytes, lines: _LineIndex, kind: MentionKind
+) -> Iterator[Mention]:
     """Names in the code of inline assembly statements, which C code never sees used."""
     code = blank_comments(raw)
     for statement in _INLINE_ASM.finditer(code):
@@ -173,7 +182,7 @@ def _inline_asm_mentions(path: str, raw: bytes, lines: _LineIndex) -> Iterator[M
             text = blank(code[literal.start(1) : literal.end(1)], _ESCAPE)
             for match in _TEXT_NAME.finditer(text):
                 position = lines.position(path, literal.start(1) + match.start())
-                yield Mention(_name(match.group()), MentionKind.ASM, position)
+                yield Mention(_name(match.group()), kind, position, in_assembler=True)
 
 
 def _condition_mentions(

@@ -352,3 +352,30 @@ def test_generated_sources_of_another_configuration_are_not_compiled(workspace: 
         FileRole.GENERATED
     )
     assert relative_jobs(source_set, workspace) == [("CPU1_FLASH", "cpu1/main.c", Core.C28X)]
+
+
+def relative_paths(paths: tuple[Path, ...], workspace: Path) -> list[str]:
+    return [path.relative_to(workspace).as_posix() for path in paths]
+
+
+def test_sources_that_only_other_configurations_build_are_listed(workspace: Path) -> None:
+    touch(workspace / "cpu1", "main.c", "flash_only.c", "nowhere.c", "flash.h", "flash.asm")
+    ram = RAM | {"exclude": ["flash_only.c", "nowhere.c", "flash.h", "flash.asm"]}
+    flash = FLASH | {"exclude": ["nowhere.c"]}
+
+    source_set = discover_sources(make_config(workspace, configurations=(ram, flash)))
+
+    assert relative_paths(source_set.other_configuration_files, workspace) == ["cpu1/flash_only.c"]
+
+
+def test_a_source_that_another_project_builds_is_not_listed(workspace: Path) -> None:
+    touch(workspace / "cpu1", "main.c", "shared.c")
+    ram = RAM | {"exclude": ["shared.c"]}
+    projects = [
+        {"name": "cpu1", "root": str(workspace / "cpu1"), "configurations": [ram, FLASH]},
+        {"name": "boot", "root": str(workspace / "cpu1"), "configurations": [RAM]},
+    ]
+
+    source_set = discover_sources(make_config(workspace, projects=projects))
+
+    assert source_set.other_configuration_files == ()

@@ -70,9 +70,24 @@ def test_member_read_only_in_another_configuration_is_uncertain(tmp_path: Path) 
     result = zeroref(workspace, "analyze", "--config", "release.toml")
 
     assert result.returncode == FINDINGS
-    assert result.stdout.splitlines()[0].endswith(
+    assert (
+        "types.h:4:29: warning: member 'b' of 'myType_t' is never used "
         "[unused-member] [uncertain] [manual: inactive-mention]"
-    )
+    ) in result.stdout.splitlines()
+
+
+def test_a_global_read_only_in_a_file_of_another_configuration_is_uncertain(
+    tmp_path: Path,
+) -> None:
+    # Release is analyzed; only the Debug build compiles trace.c, which reads gTraceLevel.
+    workspace = copy_project("ifdef_debug", tmp_path)
+
+    result = zeroref(workspace, "analyze", "--config", "release.toml")
+
+    assert (
+        "main.c:4:5: warning: global variable 'gTraceLevel' is never used "
+        "[unused-global] [uncertain] [manual: inactive-mention]"
+    ) in result.stdout.splitlines()
 
 
 def test_members_of_layout_sensitive_records_need_manual_review(tmp_path: Path) -> None:
