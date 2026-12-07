@@ -13,7 +13,10 @@ def test_init_from_ccs_creates_a_loadable_configuration(tmp_path: Path) -> None:
     shutil.copytree(FIXTURES / "workspace", workspace)
 
     result = subprocess.run(
-        [sys.executable, "-m", "zeroref", "init", "--from-ccs", "cpu1_app", "cm_app"],
+        [
+            *(sys.executable, "-m", "zeroref", "init", "--from-ccs", "cpu1_app", "cm_app"),
+            *("--configuration", "CPU1_FLASH"),
+        ],
         cwd=workspace,
         capture_output=True,
         text=True,

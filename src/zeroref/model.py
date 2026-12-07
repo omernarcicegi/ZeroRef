@@ -271,6 +271,7 @@ class TranslationUnitFacts:
     whole_object_uses: tuple[WholeObjectUse, ...] = ()
     whole_reads: tuple[WholeRead, ...] = ()
     lost_mentions: tuple[LostMention, ...] = ()
+    files_read: tuple[str, ...] = ()  # the main file and every file it includes
 
 
 @dataclass(frozen=True, slots=True)

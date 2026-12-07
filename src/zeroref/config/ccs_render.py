@@ -128,6 +128,14 @@ def _project_lines(project: ImportedProject, root: str, variables: Mapping[str, 
         _toml_assignment("root", root),
         *_toml_array("sources", project.sources, keep_empty=True),
     ]
+    if project.configuration is not None:
+        others = [
+            item.name for item in project.configurations if item.name != project.configuration
+        ]
+        lines.append(
+            f"# The build configuration to analyze; the project also has: {', '.join(others)}"
+        )
+        lines.append(_toml_assignment("configuration", project.configuration))
     if variables:
         lines.extend(["", "[projects.variables]"])
         lines.extend(_toml_assignment(name, value) for name, value in variables.items())

@@ -1,9 +1,0 @@
-schema_version = 1
-
-[[projects]]
-name = "app"
-root = "."
-
-[[projects.configurations]]
-name = "Release"
-core = "c28x"

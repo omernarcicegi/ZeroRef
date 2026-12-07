@@ -424,6 +424,24 @@ def test_reference_span_covers_the_name(tmp_path: Path) -> None:
     assert (reference.span.start.line, reference.span.start.column) == (2, 20)
 
 
+def test_the_files_a_unit_reads_are_recorded(tmp_path: Path) -> None:
+    write_sources(
+        tmp_path,
+        {
+            MAIN_FILE: '#include "board.h"\n#ifdef DEBUG\n#include "trace.h"\n#endif\n',
+            "board.h": "int boardReady;\n",
+            "trace.h": "int traceMask;\n",
+        },
+    )
+
+    facts = extract_file(tmp_path / MAIN_FILE)
+
+    assert {fact_path(tmp_path / MAIN_FILE), fact_path(tmp_path / "board.h")} <= set(
+        facts.files_read
+    )
+    assert fact_path(tmp_path / "trace.h") not in facts.files_read
+
+
 def test_inactive_preprocessor_ranges_are_recorded(tmp_path: Path) -> None:
     facts = extract_source(tmp_path, "int live;\n#if 0\nint dead;\n#endif\n")
 

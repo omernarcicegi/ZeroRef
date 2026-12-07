@@ -14,8 +14,9 @@ import posixpath
 import re
 import shlex
 from collections.abc import Iterable, Iterator, Mapping, Sequence
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field, fields, replace
 from pathlib import Path, PurePath, PurePosixPath
+from typing import Protocol
 from urllib.parse import unquote, urlsplit
 from xml.etree.ElementTree import Element, ParseError
 
@@ -107,6 +108,9 @@ _PROJECTSPEC_SYSCONFIG_ADVICE = (
 _SYSCONFIG_DIRECTORY = "syscfg"
 _PROJECT_ROOT_REFERENCE = f"${{{PROJECT_ROOT_VARIABLE}}}"
 _PROJECT_LOC_REFERENCE = f"${{{PROJECT_LOC_VARIABLE}}}"
+_PROJECT_FOLDER_REFERENCES = (_PROJECT_ROOT_REFERENCE, _PROJECT_LOC_REFERENCE)
+_NAME_FIELD = "name"
+_CHOICE = 2  # configurations needed for a choice
 _WILDCARDS = frozenset("*?")
 _TRUE = "true"
 _BOOLEAN_VALUE_TYPE = "boolean"
@@ -124,17 +128,31 @@ class ImportedConfiguration:
     exclude: tuple[str, ...] = ()
 
 
+class ConfigurationChooser(Protocol):
+    """Picks the build configuration to analyze of a project with more than one.
+
+    ``alike`` tells whether the configurations build alike. None leaves the
+    choice to the import, which takes the first of ones alike that was built
+    and chooses none of ones that differ.
+    """
+
+    def __call__(self, project: str, names: tuple[str, ...], /, *, alike: bool) -> str | None: ...
+
+
 @dataclass(frozen=True, slots=True)
 class ImportedProject:
     """One CCS project. Paths and patterns keep their ``${NAME}`` references.
 
-    ``product_candidates`` lists, for an install folder variable that no single
-    installed product fits, the installed products of that name.
+    ``configuration`` is the build configuration to analyze, when there is more
+    than one and one was chosen. ``product_candidates`` lists, for an install
+    folder variable that no single installed product fits, the installed
+    products of that name.
     """
 
     name: str
     root: Path
     configurations: tuple[ImportedConfiguration, ...]
+    configuration: str | None = None
     sources: tuple[str, ...] = DEFAULT_SOURCE_GLOBS
     variables: Mapping[str, str] = field(default_factory=dict)
     warnings: tuple[str, ...] = ()
@@ -166,28 +184,59 @@ def is_ccs_project_file(path: PurePath) -> bool:
 
 
 def import_ccs_projects(
-    path: Path, installed: Sequence[InstalledProduct] = ()
+    path: Path,
+    installed: Sequence[InstalledProduct] = (),
+    *,
+    choose: ConfigurationChooser | None = None,
 ) -> tuple[ImportedProject, ...]:
     """Import a CCS project folder, its ``.cproject``/``.project`` or a ``.projectspec``.
 
     ``installed`` are the TI products found on this computer; the install folders
-    of the products a project uses are taken from them.
+    of the products a project uses are taken from them. ``choose`` picks the
+    configuration to analyze of a project whose configurations differ; without
+    it, none is chosen and the configuration does not load until one is.
     """
     path = path.resolve()
     if not path.exists():
         raise CcsImportError(f"CCS project not found: {path}")
     if path.is_file():
         if path.suffix.lower() == _PROJECTSPEC_SUFFIX:
-            return _import_projectspec(path, installed)
+            return _import_projectspec(path, installed, choose)
         if path.name not in {_CPROJECT_FILE, _PROJECT_FILE}:
             raise CcsImportError(f"{path} is not a .cproject, .project or .projectspec file")
         path = path.parent
     if (path / _CPROJECT_FILE).is_file():
-        return (_import_eclipse_project(path, installed),)
+        return (_import_eclipse_project(path, installed, choose),)
     specs = sorted(path.glob(f"*{_PROJECTSPEC_SUFFIX}"))
     if not specs:
         raise CcsImportError(f"no CCS project in {path} (expected .cproject or .projectspec)")
-    return tuple(project for spec in specs for project in _import_projectspec(spec, installed))
+    return tuple(
+        project for spec in specs for project in _import_projectspec(spec, installed, choose)
+    )
+
+
+def configurations_differ(configurations: Sequence[ImportedConfiguration]) -> bool:
+    """True if the configurations build differently; each in its own folder is alike."""
+    settings = [_settings(configuration) for configuration in configurations]
+    return any(item != settings[0] for item in settings[1:])
+
+
+def _settings(configuration: ImportedConfiguration) -> dict[str, object]:
+    """The settings but the name, with the configuration's own build folder named alike."""
+    roots = "|".join(re.escape(root) for root in _PROJECT_FOLDER_REFERENCES)
+    # A folder that only starts with the configuration's name is another folder.
+    own_folder = re.compile(rf"(?:{roots})[/\\]{re.escape(configuration.name)}(?=[/\\]|$)")
+    settings: dict[str, object] = {}
+    for item in fields(configuration):
+        value = getattr(configuration, item.name)
+        if item.name == _NAME_FIELD:
+            continue
+        if isinstance(value, tuple):
+            value = tuple(
+                own_folder.sub(lambda _folder: _BUILD_DIRECTORY_REFERENCE, text) for text in value
+            )
+        settings[item.name] = value
+    return settings
 
 
 @dataclass(slots=True)
@@ -197,6 +246,7 @@ class _Context:
     name: str
     root: Path
     installed: Sequence[InstalledProduct] = ()
+    choose: ConfigurationChooser | None = None
     warnings: list[str] = field(default_factory=list)
     # The products the project builds with, by the variable of their install folder.
     # Build configurations may ask for different versions of one product.
@@ -249,14 +299,14 @@ def _read_xml(path: Path) -> Element:
 
 
 def _import_eclipse_project(
-    directory: Path, installed: Sequence[InstalledProduct]
+    directory: Path, installed: Sequence[InstalledProduct], choose: ConfigurationChooser | None
 ) -> ImportedProject:
     cproject_path = directory / _CPROJECT_FILE
     cproject = _read_xml(cproject_path)
     description_path = directory / _PROJECT_FILE
     description = _read_xml(description_path) if description_path.is_file() else None
     name = (description.findtext("name") if description is not None else None) or directory.name
-    context = _Context(name.strip(), directory, installed)
+    context = _Context(name.strip(), directory, installed, choose)
     variables: dict[str, str] = {}
     links: dict[str, _Link] = {}
     if description is not None:
@@ -503,11 +553,11 @@ class _Placement:
 
 
 def _import_projectspec(
-    spec: Path, installed: Sequence[InstalledProduct]
+    spec: Path, installed: Sequence[InstalledProduct], choose: ConfigurationChooser | None
 ) -> tuple[ImportedProject, ...]:
     document = _read_xml(spec)
     projects = tuple(
-        _spec_project(element, spec, installed) for element in document.iter("project")
+        _spec_project(element, spec, installed, choose) for element in document.iter("project")
     )
     if not projects:
         raise CcsImportError(f"{spec}: no project defined in the projectspec")
@@ -515,12 +565,15 @@ def _import_projectspec(
 
 
 def _spec_project(
-    element: Element, spec: Path, installed: Sequence[InstalledProduct]
+    element: Element,
+    spec: Path,
+    installed: Sequence[InstalledProduct],
+    choose: ConfigurationChooser | None,
 ) -> ImportedProject:
     name = element.get("name", "").strip()
     if not name:
         raise CcsImportError(f"{spec}: a project has no name")
-    context = _Context(name, spec.parent, installed)
+    context = _Context(name, spec.parent, installed, choose)
     variables: dict[str, str] = {}
     for item in element.iterfind("pathVariable"):
         _add_variable(variables, item.get("name", ""), _spec_path(item.get("path", "")), context)
@@ -656,19 +709,22 @@ def _finish(
     variables: Mapping[str, str],
     sysconfig_advice: str,
 ) -> ImportedProject:
+    analyzed = _analyzed_configuration(context, configurations)
     project = ImportedProject(
         name=context.name,
         root=context.root,
         configurations=tuple(configurations),
+        configuration=analyzed,
         sources=_unique(sources),
         variables=dict(variables),
     )
     project = _with_product_folders(project, context)
+    # Only the analyzed configuration is built, so only its output is needed.
     missing_output = [
         configuration.name
         for configuration in configurations
-        if _SYSCONFIG_INCLUDE in configuration.include_dirs
-        and not (context.root / configuration.name / _SYSCONFIG_DIRECTORY).is_dir()
+        if analyzed in {None, configuration.name}
+        and _lacks_sysconfig_output(context, configuration)
     ]
     if missing_output:
         context.warn(
@@ -681,6 +737,28 @@ def _finish(
                 f"variable {name} points to {value}, which does not exist on this computer"
             )
     return replace(project, warnings=tuple(context.warnings))
+
+
+def _analyzed_configuration(
+    context: _Context, configurations: Sequence[ImportedConfiguration]
+) -> str | None:
+    """The chosen configuration; without a choice, the first of ones alike that was built."""
+    if len(configurations) < _CHOICE:
+        return None
+    alike = not configurations_differ(configurations)
+    names = tuple(item.name for item in configurations)
+    chosen = context.choose(context.name, names, alike=alike) if context.choose else None
+    if chosen is not None or not alike:
+        return chosen
+    built = [item.name for item in configurations if not _lacks_sysconfig_output(context, item)]
+    return (built or names)[0]
+
+
+def _lacks_sysconfig_output(context: _Context, configuration: ImportedConfiguration) -> bool:
+    return (
+        _SYSCONFIG_INCLUDE in configuration.include_dirs
+        and not (context.root / configuration.name / _SYSCONFIG_DIRECTORY).is_dir()
+    )
 
 
 def _with_product_folders(project: ImportedProject, context: _Context) -> ImportedProject:

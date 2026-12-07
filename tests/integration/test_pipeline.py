@@ -12,7 +12,7 @@ from zeroref.frontend.runner import JobFailure, Outcome
 from zeroref.frontend.runner import run_extraction as real_run_extraction
 from zeroref.model import RuleId, TranslationUnitFacts
 from zeroref.pipeline import run_analysis, worker_count
-from zeroref.report import RunSummary
+from zeroref.report import AnalyzedConfiguration, RunSummary
 from zeroref.suppression import UnknownKeepRule
 
 PHOTO = {
@@ -82,7 +82,12 @@ def test_a_variable_that_is_only_initialized_is_unused(tmp_path: Path) -> None:
 def test_summary_counts_what_was_analyzed(tmp_path: Path) -> None:
     run = run_analysis(workspace(tmp_path, PHOTO), workers=2)
 
-    assert run.summary == RunSummary(projects=1, configurations=2, translation_units=2)
+    # Only the first of the workspace's two configurations, which are alike, is built.
+    assert run.summary == RunSummary(
+        projects=1,
+        configurations=(AnalyzedConfiguration("app", "Debug", ("Release",)),),
+        translation_units=1,
+    )
 
 
 def test_unknown_rules_in_keep_markers_of_project_files_are_listed(tmp_path: Path) -> None:
@@ -107,10 +112,10 @@ def test_a_file_shared_by_projects_warns_once(tmp_path: Path) -> None:
     assert [item.rule for item in run.unknown_keep_rules] == ["unused-globl"]
 
 
-def fail_in_release(jobs: Sequence[CompileJob], *, workers: int) -> Iterator[Outcome]:
+def fail_in_main(jobs: Sequence[CompileJob], *, workers: int) -> Iterator[Outcome]:
     for outcome in real_run_extraction(jobs, workers=workers):
-        if isinstance(outcome, TranslationUnitFacts) and outcome.configuration == "Release":
-            yield JobFailure(next(job for job in jobs if job.configuration.name == "Release"), "x")
+        if isinstance(outcome, TranslationUnitFacts) and outcome.main_file.endswith("main.c"):
+            yield JobFailure(next(job for job in jobs if job.main_file.name == "main.c"), "x")
         else:
             yield outcome
 
@@ -122,12 +127,12 @@ def fail_every_job(jobs: Sequence[CompileJob], *, workers: int) -> Iterator[Outc
 def test_a_unit_that_cannot_be_built_degrades_the_analysis(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(pipeline, "run_extraction", fail_in_release)
+    monkeypatch.setattr(pipeline, "run_extraction", fail_in_main)
 
-    run = run_analysis(workspace(tmp_path, PHOTO), workers=1)
+    run = run_analysis(workspace(tmp_path, {**PHOTO, "other.c": "int other;\n"}), workers=1)
 
     (problem,) = run.result.problems
-    assert (problem.configuration, problem.failure) == ("Release", "x")
+    assert (problem.configuration, problem.failure) == ("Debug", "x")
     assert problem.main_file == normalized(tmp_path / "main.c")
     assert run.result.degraded
 

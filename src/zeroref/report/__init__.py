@@ -63,12 +63,29 @@ class Report:
 
 
 @dataclass(frozen=True, slots=True)
+class AnalyzedConfiguration:
+    """The build configuration a project was analyzed in, and its others, which were not."""
+
+    project: str
+    name: str
+    others: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class RunSummary:
     """What the analysis read, shown instead of a time stamp so reports stay reproducible."""
 
     projects: int
-    configurations: int
+    configurations: tuple[AnalyzedConfiguration, ...]  # one for each project
     translation_units: int
+
+
+def configuration_entry(configuration: AnalyzedConfiguration, lang: Language) -> str:
+    """The name of the analyzed configuration, followed by the ones not analyzed."""
+    if not configuration.others:
+        return configuration.name
+    others = translate(MessageKey.NOT_ANALYZED, lang, names=", ".join(configuration.others))
+    return f"{configuration.name} ({others})"
 
 
 class PathFormatter:

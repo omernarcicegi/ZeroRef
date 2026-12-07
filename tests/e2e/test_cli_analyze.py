@@ -54,23 +54,55 @@ def test_initialized_member_of_the_photo_is_write_only_with_a_note(tmp_path: Pat
     ]
 
 
-def test_member_read_in_another_configuration_is_used(tmp_path: Path) -> None:
+def test_build_configurations_that_differ_need_a_choice(tmp_path: Path) -> None:
     workspace = copy_project("ifdef_debug", tmp_path)
 
     result = zeroref(workspace, "analyze")
 
-    assert (result.returncode, result.stdout) == (OK, "no findings\n")
+    assert result.returncode == ERROR
+    assert 'with a line configuration = "Debug" under [[projects]]' in result.stderr
 
 
-def test_member_read_only_in_inactive_code_is_uncertain(tmp_path: Path) -> None:
+def test_member_read_only_in_another_configuration_is_uncertain(tmp_path: Path) -> None:
+    # Release is analyzed; cursorVar.b is read only in the DEBUG branch of the Debug build.
     workspace = copy_project("ifdef_debug", tmp_path)
 
-    result = zeroref(workspace, "analyze", "--config", "release_only.toml")
+    result = zeroref(workspace, "analyze", "--config", "release.toml")
 
     assert result.returncode == FINDINGS
-    assert result.stdout.splitlines()[0].endswith(
+    assert (
+        "types.h:4:29: warning: member 'b' of 'myType_t' is never used "
         "[unused-member] [uncertain] [manual: inactive-mention]"
-    )
+    ) in result.stdout.splitlines()
+
+
+def test_a_global_read_only_in_a_file_of_another_configuration_is_uncertain(
+    tmp_path: Path,
+) -> None:
+    # Release is analyzed; only the Debug build compiles trace.c, which reads gTraceLevel.
+    workspace = copy_project("ifdef_debug", tmp_path)
+
+    result = zeroref(workspace, "analyze", "--config", "release.toml")
+
+    assert (
+        "main.c:4:5: warning: global variable 'gTraceLevel' is never used "
+        "[unused-global] [uncertain] [manual: inactive-mention]"
+    ) in result.stdout.splitlines()
+    assert "build configuration of app: Release (not analyzed: Debug)" in result.stdout
+
+
+def test_a_global_read_only_in_a_header_of_another_configuration_is_uncertain(
+    tmp_path: Path,
+) -> None:
+    # Only trace.c, which Release does not build, includes trace.h, which reads gTraceMask.
+    workspace = copy_project("ifdef_debug", tmp_path)
+
+    result = zeroref(workspace, "analyze", "--config", "release.toml")
+
+    assert (
+        "main.c:5:5: warning: global variable 'gTraceMask' is never used "
+        "[unused-global] [uncertain] [manual: inactive-mention]"
+    ) in result.stdout.splitlines()
 
 
 def test_members_of_layout_sensitive_records_need_manual_review(tmp_path: Path) -> None:

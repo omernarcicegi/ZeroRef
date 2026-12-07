@@ -6,7 +6,7 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import Annotated
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationInfo, field_validator
 
 from zeroref.globs import GlobError, compile_glob
 from zeroref.model import Core, Language, RuleId
@@ -123,6 +123,10 @@ class ProjectConfig(BaseModel):
     # mean a different folder in each project.
     variables: dict[str, str] = Field(default_factory=dict)
     configurations: tuple[BuildConfiguration, ...]
+    # Declared after the configurations, so that its validator sees them.
+    configuration: NonEmptyStr | None = Field(
+        default=None, description="the build configuration to analyze; the others are not built"
+    )
 
     @field_validator("variables")
     @classmethod
@@ -136,6 +140,26 @@ class ProjectConfig(BaseModel):
     ) -> tuple[BuildConfiguration, ...]:
         _check_names((configuration.name for configuration in value), "configuration")
         return value
+
+    @field_validator("configuration")
+    @classmethod
+    def _defined_configuration(cls, value: str | None, info: ValidationInfo) -> str | None:
+        configurations: tuple[BuildConfiguration, ...] = info.data.get("configurations", ())
+        names = [configuration.name for configuration in configurations]
+        if value is None or not names or value in names:
+            return value
+        project = info.data.get("name", "the project")
+        raise ValueError(
+            f"'{value}' is not a build configuration of {project} ({', '.join(names)})"
+        )
+
+    @property
+    def analyzed_configuration(self) -> BuildConfiguration:
+        """The configuration that is compiled: the chosen one, else the first."""
+        return next(
+            (item for item in self.configurations if item.name == self.configuration),
+            self.configurations[0],
+        )
 
 
 class WorkspaceConfig(BaseModel):

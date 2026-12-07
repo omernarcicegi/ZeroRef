@@ -28,6 +28,8 @@ class MessageKey(StrEnum):
     REPORT_SCOPE = "report_scope"
     SCOPE_INCLUDED = "scope_included"
     SCOPE_EXCLUDED = "scope_excluded"
+    ANALYZED_CONFIGURATION = "analyzed_configuration"
+    NOT_ANALYZED = "not_analyzed"
     REPORT_WRITTEN = "report_written"
     BASELINE_WRITTEN = "baseline_written"
     REPORT_TITLE = "report_title"

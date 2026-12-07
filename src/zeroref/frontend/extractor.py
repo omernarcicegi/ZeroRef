@@ -270,6 +270,7 @@ class _Extractor:
             whole_object_uses=tuple(self._whole_object_uses.values()),
             whole_reads=tuple(self._whole_reads.values()),
             lost_mentions=self._lost_mentions(inactive_ranges) if self._has_errors else (),
+            files_read=tuple(sorted({_normalized(name) for name in self._file_names()})),
         )
 
     def _walk(self) -> None:

@@ -1,5 +1,8 @@
+import io
 import json
+import re
 import shutil
+import sys
 import tomllib
 from pathlib import Path
 
@@ -30,12 +33,168 @@ def workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 def test_init_writes_a_workspace_with_every_project(
     workspace: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    exit_code = main(["init", "--from-ccs", "cpu1_app", "cm_app"])
+    exit_code = main(["init", "--from-ccs", "cpu1_app", "cm_app", "--configuration", "CPU1_FLASH"])
 
     config = load_config(workspace / "zeroref.toml")
     assert exit_code == ExitCode.OK
-    assert [project.name for project in config.projects] == ["cpu1_app", "cm_app"]
+    assert [project.analyzed_configuration.name for project in config.projects] == [
+        "CPU1_FLASH",
+        "CM_RAM",
+    ]
     assert "2 projects and 3 build configurations" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("names", "message"),
+    [
+        (
+            (),
+            "cpu1_app: its build configurations differ (CPU1_RAM, CPU1_FLASH); choose the one "
+            "to analyze with --configuration NAME",
+        ),
+        (
+            ("CPU1_RAM", "CPU1_FLASH"),
+            "cpu1_app: more than one --configuration names one of its "
+            "build configurations (CPU1_RAM, CPU1_FLASH)",
+        ),
+        (("CPU1_FLSH",), "cpu1_app: its build configurations differ (CPU1_RAM, CPU1_FLASH)"),
+    ],
+    ids=["none", "two", "a typo"],
+)
+def test_init_needs_one_configuration_to_analyze_when_they_differ(
+    workspace: Path, capsys: pytest.CaptureFixture[str], names: tuple[str, ...], message: str
+) -> None:
+    options = [item for name in names for item in ("--configuration", name)]
+
+    exit_code = main(["init", "--from-ccs", "cpu1_app", *options])
+
+    assert exit_code == ExitCode.ERROR
+    assert message in capsys.readouterr().err
+    assert not (workspace / "zeroref.toml").exists()
+
+
+class Terminal(io.StringIO):
+    """Typed answers on standard input that is a terminal."""
+
+    def isatty(self) -> bool:
+        return True
+
+
+def analyzed_configurations(workspace: Path) -> list[str]:
+    config = load_config(workspace / "zeroref.toml")
+    return [project.analyzed_configuration.name for project in config.projects]
+
+
+def test_init_asks_on_a_terminal_which_configuration_to_analyze(
+    workspace: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(sys, "stdin", Terminal("3\nflash\n2\n"))
+
+    exit_code = main(["init", "--from-ccs", "cpu1_app"])
+
+    assert exit_code == ExitCode.OK
+    assert analyzed_configurations(workspace) == ["CPU1_FLASH"]
+    assert capsys.readouterr().err.startswith(
+        "cpu1_app: the build configurations differ. Which one should be analyzed?\n"
+        "  1) CPU1_RAM\n"
+        "  2) CPU1_FLASH\n"
+        "choice [1-2]: choice [1-2]: choice [1-2]: "
+    )
+
+
+def test_a_configuration_can_be_typed_by_its_name(
+    workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(sys, "stdin", Terminal("CPU1_RAM\n"))
+
+    main(["init", "--from-ccs", "cpu1_app"])
+
+    assert analyzed_configurations(workspace) == ["CPU1_RAM"]
+
+
+def test_a_terminal_closed_without_an_answer_chooses_nothing(
+    workspace: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(sys, "stdin", Terminal(""))
+
+    exit_code = main(["init", "--from-ccs", "cpu1_app"])
+
+    assert exit_code == ExitCode.ERROR
+    assert "cpu1_app: no build configuration was chosen" in capsys.readouterr().err
+    assert not (workspace / "zeroref.toml").exists()
+
+
+def test_the_configuration_option_answers_before_the_terminal_is_asked(
+    workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(sys, "stdin", Terminal(""))
+
+    main(["init", "--from-ccs", "cpu1_app", "--configuration", "CPU1_FLASH"])
+
+    assert analyzed_configurations(workspace) == ["CPU1_FLASH"]
+
+
+def test_a_configuration_name_that_no_project_has_is_reported(
+    workspace: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    exit_code = main(
+        [
+            *("init", "--from-ccs", "cpu1_app", "cm_app"),
+            *("--configuration", "CPU1_FLASH", "--configuration", "CM_FLASH"),
+        ]
+    )
+
+    assert exit_code == ExitCode.OK
+    assert (
+        "warning: --configuration CM_FLASH names no build configuration of the imported projects"
+    ) in capsys.readouterr().err
+
+
+@pytest.fixture
+def alike_example(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """The blinky example, with CPU1 configurations that build alike."""
+    target = tmp_path / "examples"
+    shutil.copytree(FIXTURES / "examples", target)
+    spec = target / "blinky/CCS/blinky.projectspec"
+    text = spec.read_text(encoding="utf-8")
+    options = dict(
+        re.findall(r'<configuration name="(CPU1_\w+)" compilerBuildOptions="([^"]*)"', text)
+    )
+    text = text.replace(options["CPU1_FLASH"], options["CPU1_RAM"])
+    text = text.replace(
+        'applicableConfigurations="CPU1_RAM"', 'applicableConfigurations="CPU1_RAM,CPU1_FLASH"'
+    )
+    text = text.replace(
+        'applicableConfigurations="CPU1_FLASH,CPU1_EXTRA"', 'applicableConfigurations=""'
+    )
+    spec.write_text(text, encoding="utf-8")
+    monkeypatch.chdir(target)
+    return target.resolve()
+
+
+@pytest.mark.parametrize(
+    ("options", "analyzed"),
+    [((), "CPU1_RAM"), (("--configuration", "CPU1_FLASH"), "CPU1_FLASH")],
+    ids=["the first", "the named one"],
+)
+def test_init_analyzes_one_of_configurations_that_build_alike(
+    alike_example: Path, options: tuple[str, ...], analyzed: str
+) -> None:
+    exit_code = main(["init", "--from-ccs", "blinky/CCS", *options])
+
+    written = tomllib.loads((alike_example / "zeroref.toml").read_text(encoding="utf-8"))
+    projects = {project["name"]: project for project in written["projects"]}
+    assert exit_code == ExitCode.OK
+    assert projects["blinky_cpu1"]["configuration"] == analyzed
+
+
+def test_a_configuration_is_only_chosen_from_ccs_projects(
+    workspace: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    exit_code = main(["init", "--configuration", "Debug"])
+
+    assert exit_code == ExitCode.ERROR
+    assert "--configuration is only used with --from-ccs" in capsys.readouterr().err
 
 
 def test_init_prints_import_warnings(workspace: Path, capsys: pytest.CaptureFixture[str]) -> None:

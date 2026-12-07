@@ -207,6 +207,8 @@ class Unit:
             lost_mentions=self.lost_mentions,
             whole_reads=self.whole_reads,
             whole_object_uses=self.whole_object_uses,
+            # A unit here reads every file of the workspace.
+            files_read=tuple(ws.path(str(file.path)) for file in ws.sources.files),
         )
 
 
@@ -217,7 +219,9 @@ def build_index(ws: Workspace, *units: Unit, problems: Iterable[UnitProblem] = (
         builder.add(item.facts(ws))
     for problem in problems:
         builder.add_problem(problem)
-    return builder.build(scan_text_mentions(ws.sources, builder.inactive_ranges()))
+    return builder.build(
+        scan_text_mentions(ws.sources, builder.inactive_ranges(), builder.files_read())
+    )
 
 
 def run_analysis(

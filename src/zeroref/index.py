@@ -175,6 +175,7 @@ class IndexBuilder:
         self._handed_to: dict[str, set[str | None]] = {}
         self._read_by_value: set[str] = set()
         self._inactive: dict[str, set[SourceSpan]] = {}
+        self._files_read: set[str] = set()
         self._problems: list[UnitProblem] = []
         self._lost: dict[str, dict[tuple[str, int, bool], LostMention]] = {}
 
@@ -192,6 +193,7 @@ class IndexBuilder:
         self._read_by_value.update(read.record_id for read in facts.whole_reads)
         for span in facts.inactive_ranges:
             self._inactive.setdefault(span.start.path, set()).add(span)
+        self._files_read.update(facts.files_read)
         for mention in facts.lost_mentions:
             place = (mention.span.start.path, mention.span.start.offset, mention.member_access)
             self._lost.setdefault(mention.name, {}).setdefault(place, mention)
@@ -202,6 +204,10 @@ class IndexBuilder:
 
     def add_problem(self, problem: UnitProblem) -> None:
         self._problems.append(problem)
+
+    def files_read(self) -> frozenset[str]:
+        """The files that some unit read: its main file and the files it includes."""
+        return frozenset(self._files_read)
 
     def inactive_ranges(self) -> dict[str, list[SourceSpan]]:
         """The preprocessor ranges that some unit skipped, by file."""

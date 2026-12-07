@@ -20,6 +20,7 @@ from zeroref.report import (
     PathFormatter,
     Report,
     RunSummary,
+    configuration_entry,
     degraded_line,
     diagnostic_lines,
     finding_message,
@@ -97,6 +98,10 @@ def render_html(report: Report, summary: RunSummary, sources: SourceReader, lang
             label=_labels(lang),
             version=__version__,
             summary=summary,
+            configurations=[
+                f"{item.project}: {configuration_entry(item, lang)}"
+                for item in summary.configurations
+            ],
             diagnostics=diagnostics,
             diagnostics_title=translate(
                 MessageKey.DIAGNOSTICS_SECTION, lang, count=len(diagnostics)

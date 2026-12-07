@@ -79,6 +79,8 @@ class SourceSet:
     classifier: FileClassifier
     # (project, pattern) for wildcard-free source patterns that name no existing file.
     missing_sources: tuple[tuple[str, str], ...] = ()
+    # Sources that only build configurations other than the analyzed ones compile.
+    other_configuration_files: tuple[Path, ...] = ()
 
     def role_of(self, path: Path) -> FileRole:
         return self.classifier.role_of(path)
@@ -99,12 +101,17 @@ def discover_sources(config: WorkspaceConfig) -> SourceSet:
     files: list[SourceFile] = []
     jobs: list[CompileJob] = []
     missing: list[tuple[str, str]] = []
+    others: list[Path] = []
     for project in config.projects:
         project_files, walked_paths = _project_files(project, classifier)
         files.extend(project_files)
-        jobs.extend(_project_jobs(project, project_files, walked_paths))
+        project_jobs, project_others = _project_jobs(project, project_files, walked_paths)
+        jobs.extend(project_jobs)
+        others.extend(project_others)
         missing.extend((project.name, pattern) for pattern in _missing_literal_sources(project))
-    return SourceSet(tuple(files), tuple(jobs), classifier, tuple(missing))
+    compiled = {job.main_file for job in jobs}
+    unbuilt = tuple(dict.fromkeys(path for path in others if path not in compiled))
+    return SourceSet(tuple(files), tuple(jobs), classifier, tuple(missing), unbuilt)
 
 
 def _project_files(
@@ -134,21 +141,32 @@ def _project_files(
 
 def _project_jobs(
     project: ProjectConfig, files: Sequence[SourceFile], walked_paths: Mapping[Path, Path]
-) -> list[CompileJob]:
+) -> tuple[list[CompileJob], list[Path]]:
+    """The jobs of the analyzed configuration, and the sources only other ones compile."""
+    configuration = project.analyzed_configuration
+    build_directory = project.root / configuration.name
+    other_configurations = [
+        item for item in project.configurations if item.name != configuration.name
+    ]
+    others = [_compile_all(item.exclude) for item in other_configurations]
+    other_build_directories = [project.root / item.name for item in other_configurations]
+    exclude = _compile_all(configuration.exclude)
     jobs: list[CompileJob] = []
-    for configuration in project.configurations:
-        exclude = _compile_all(configuration.exclude)
-        build_directory = project.root / configuration.name
-        for file in files:
-            if file.kind not in _COMPILED_KINDS:
-                continue
-            if file.role is FileRole.GENERATED and not file.path.is_relative_to(build_directory):
-                continue
-            if _is_excluded(exclude, file.path, walked_paths[file.path], project.root):
-                continue
+    unbuilt: list[Path] = []
+    for file in files:
+        if file.kind not in _COMPILED_KINDS:
+            continue
+        if file.role is FileRole.GENERATED and not file.path.is_relative_to(build_directory):
+            if any(file.path.is_relative_to(other) for other in other_build_directories):
+                unbuilt.append(file.path)
+            continue
+        walked = walked_paths[file.path]
+        if not _is_excluded(exclude, file.path, walked, project.root):
             core = Core.CLA if file.kind is FileKind.CLA_SOURCE else configuration.core
             jobs.append(CompileJob(project.name, configuration, file.path, core))
-    return jobs
+        elif any(not _is_excluded(other, file.path, walked, project.root) for other in others):
+            unbuilt.append(file.path)
+    return jobs, unbuilt
 
 
 def _missing_literal_sources(project: ProjectConfig) -> Iterator[str]:

@@ -20,7 +20,7 @@ from zeroref.analysis.rules import (
     report_scope,
 )
 from zeroref.baseline import load_baseline, split_new, write_baseline
-from zeroref.config.ccs_import import import_ccs_projects
+from zeroref.config.ccs_import import ConfigurationChooser, ImportedProject, import_ccs_projects
 from zeroref.config.ccs_render import SOURCE_TREE_HEADER, render_config_toml
 from zeroref.config.loader import CONFIG_FILE_NAME, load_config
 from zeroref.config.products import (
@@ -117,6 +117,17 @@ def build_parser() -> argparse.ArgumentParser:
         help="with --from-ccs, also search this folder for TI products such as C2000Ware, "
         "before the default ones (C:\\ti on Windows, ~/ti and /Applications/ti elsewhere); "
         "can be given more than once",
+    )
+    init.add_argument(
+        "--configuration",
+        dest="configurations",
+        action="append",
+        default=[],
+        metavar="NAME",
+        help="with --from-ccs, the build configuration to analyze of a project with more "
+        "than one; give it once for each such project, by a name that only that project's "
+        "configurations have. Without it, init takes the first of configurations that "
+        "build alike and asks on a terminal which of differing ones to analyze",
     )
     init.add_argument("--force", action="store_true", help="overwrite an existing file")
     _add_analyze_parser(commands)
@@ -256,6 +267,8 @@ def init_workspace(args: argparse.Namespace) -> int:
     """Write a configuration for CCS projects or the source tree and report what needs attention."""
     if args.product_roots and not args.ccs_paths:
         raise ConfigError("--product-root is only used with --from-ccs")
+    if args.configurations and not args.ccs_paths:
+        raise ConfigError("--configuration is only used with --from-ccs")
     for root in args.product_roots:
         if not is_folder(root):
             raise ConfigError(f"--product-root {root} is not a folder")
@@ -264,9 +277,13 @@ def init_workspace(args: argparse.Namespace) -> int:
         raise ConfigError(f"{output} already exists; use --force to overwrite it")
     if args.ccs_paths:
         installed = _installed_products(args.product_roots)
+        choose = _configuration_chooser(args.configurations)
         projects = [
-            project for path in args.ccs_paths for project in import_ccs_projects(path, installed)
+            project
+            for path in args.ccs_paths
+            for project in import_ccs_projects(path, installed, choose=choose)
         ]
+        _warn_unused_configuration_names(args.configurations, projects)
         text = render_config_toml(projects, output.parent)
     else:
         projects = [scan_source_tree(output.parent, args.core)]
@@ -290,6 +307,63 @@ def init_workspace(args: argparse.Namespace) -> int:
             f"note: edit the configuration before the first run:\n{error.message}", file=sys.stderr
         )
     return ExitCode.OK
+
+
+def _configuration_chooser(wanted: Sequence[str]) -> ConfigurationChooser:
+    """Pick the configuration that --configuration names among a project's differing ones."""
+
+    def choose(project: str, names: tuple[str, ...], *, alike: bool) -> str | None:
+        named = [name for name in names if name in wanted]
+        if len(named) > 1:
+            raise ConfigError(
+                f"{project}: more than one --configuration names one of its build "
+                f"configurations ({', '.join(named)})"
+            )
+        if named:
+            return named[0]
+        if alike:
+            return None
+        if sys.stdin.isatty():
+            return _ask_configuration(project, names)
+        raise ConfigError(
+            f"{project}: its build configurations differ ({', '.join(names)}); "
+            "choose the one to analyze with --configuration NAME"
+        )
+
+    return choose
+
+
+def _ask_configuration(project: str, names: tuple[str, ...]) -> str:
+    """Ask on the terminal for a configuration, by its number or its name."""
+    print(
+        f"{project}: the build configurations differ. Which one should be analyzed?",
+        file=sys.stderr,
+    )
+    for number, name in enumerate(names, start=1):
+        print(f"  {number}) {name}", file=sys.stderr)
+    while True:
+        print(f"choice [1-{len(names)}]: ", end="", file=sys.stderr, flush=True)
+        line = sys.stdin.readline()
+        if not line:
+            raise ConfigError(f"{project}: no build configuration was chosen")
+        answer = line.strip()
+        if answer in names:
+            return answer
+        if answer.isascii() and answer.isdigit() and 1 <= int(answer) <= len(names):
+            return names[int(answer) - 1]
+
+
+def _warn_unused_configuration_names(
+    wanted: Sequence[str], projects: Sequence[ImportedProject]
+) -> None:
+    known = {item.name for project in projects for item in project.configurations}
+    for name in dict.fromkeys(wanted):
+        if name not in known:
+            print(
+                f"warning: --configuration {name} names no build configuration "
+                "of the imported projects",
+                file=sys.stderr,
+            )
 
 
 def _installed_products(extra_roots: Sequence[Path]) -> tuple[InstalledProduct, ...]:
@@ -333,7 +407,7 @@ def analyze_workspace(args: argparse.Namespace) -> int:
         html = render_html(report, run.summary, sources, lang)
         _deliver(html, args.output or _new_html_report(), lang)
     else:
-        _deliver(render_text(report, lang), args.output, lang)
+        _deliver(render_text(report, lang, run.summary.configurations), args.output, lang)
     failing = {FailOn.ANY: findings, FailOn.NEW: new, FailOn.NONE: []}[fail_on]
     return ExitCode.FINDINGS if failing else ExitCode.OK
 

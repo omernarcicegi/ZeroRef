@@ -70,17 +70,13 @@ def render_data(projects: Sequence[ImportedProject], workspace: Path) -> dict[st
 
 def test_imported_workspace_loads_and_builds_the_ccs_jobs(ccs: Path) -> None:
     workspace = ccs / "workspace"
-    projects = import_ccs_projects(workspace / "cpu1_app") + import_ccs_projects(
-        workspace / "cm_app"
-    )
+    projects = import_ccs_projects(
+        workspace / "cpu1_app", choose=lambda *_, **__: "CPU1_FLASH"
+    ) + import_ccs_projects(workspace / "cm_app")
 
     source_set = discover_sources(load_config(write_rendered(projects, workspace)))
 
     assert jobs_below(source_set, workspace) == {
-        ("cpu1_app", "CPU1_RAM", "cpu1_app/main.c", Core.C28X),
-        ("cpu1_app", "CPU1_RAM", "cpu1_app/cla_tasks.cla", Core.CLA),
-        ("cpu1_app", "CPU1_RAM", "shared/common/util.c", Core.C28X),
-        ("cpu1_app", "CPU1_RAM", "shared/common/test_hooks.c", Core.C28X),
         ("cpu1_app", "CPU1_FLASH", "cpu1_app/main.c", Core.C28X),
         ("cpu1_app", "CPU1_FLASH", "cpu1_app/cla_tasks.cla", Core.CLA),
         ("cpu1_app", "CPU1_FLASH", "cpu1_app/vendor_libs/vendor.c", Core.C28X),
@@ -94,15 +90,13 @@ def test_imported_workspace_loads_and_builds_the_ccs_jobs(ccs: Path) -> None:
 
 def test_imported_projectspec_loads_and_builds_the_ccs_jobs(ccs: Path) -> None:
     workspace = ccs / "examples"
-    projects = import_ccs_projects(workspace / "blinky/CCS")
+    projects = import_ccs_projects(workspace / "blinky/CCS", choose=lambda *_, **__: "CPU1_RAM")
 
     config = load_config(write_rendered(projects, workspace))
 
     assert jobs_below(discover_sources(config), workspace) == {
         ("blinky_cpu1", "CPU1_RAM", "device/device.c", Core.C28X),
         ("blinky_cpu1", "CPU1_RAM", "blinky/blinky_cpu1.c", Core.C28X),
-        ("blinky_cpu1", "CPU1_FLASH", "device/device.c", Core.C28X),
-        ("blinky_cpu1", "CPU1_FLASH", "blinky/blinky_cpu1.c", Core.C28X),
         ("blinky_cm", "CM_RAM", "blinky/blinky_cm.c", Core.CM),
     }
     assert config.projects[0].configurations[0].include_dirs == (
@@ -208,3 +202,15 @@ def test_two_projects_with_one_name_are_rejected(tmp_path: Path) -> None:
 
     with pytest.raises(CcsImportError, match="app"):
         render_config_toml(projects, tmp_path)
+
+
+def test_the_analyzed_configuration_is_written_with_the_others_named(ccs: Path) -> None:
+    workspace = ccs / "workspace"
+    projects = import_ccs_projects(workspace / "cpu1_app", choose=lambda *_, **__: "CPU1_FLASH")
+
+    text = render_config_toml(projects, workspace)
+
+    assert (
+        "# The build configuration to analyze; the project also has: CPU1_RAM\n"
+        'configuration = "CPU1_FLASH"\n'
+    ) in text

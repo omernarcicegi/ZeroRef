@@ -6,13 +6,13 @@ from dataclasses import dataclass
 
 from zeroref.analysis.analyzer import AnalysisResult, analyze
 from zeroref.analysis.rules import WHOLE_WORKSPACE, AnalysisPolicy, ReportScope, ScopePath
-from zeroref.config.schema import WorkspaceConfig
+from zeroref.config.schema import ProjectConfig, WorkspaceConfig
 from zeroref.discovery import SourceSet, discover_sources
 from zeroref.errors import ParseSetupError
 from zeroref.frontend.runner import JobFailure, run_extraction
 from zeroref.index import IndexBuilder, SymbolIndex, UnitProblem
 from zeroref.model import FileKind, FileRole
-from zeroref.report import RunSummary
+from zeroref.report import AnalyzedConfiguration, RunSummary
 from zeroref.suppression import UnknownKeepRule
 from zeroref.text_scan import scan_text_mentions
 
@@ -53,12 +53,13 @@ def run_analysis(
         raise ParseSetupError(
             f"no translation unit could be parsed; {first.job.main_file}: {first.reason}"
         )
-    index = builder.build(scan_text_mentions(sources, builder.inactive_ranges()))
+    mentions = scan_text_mentions(sources, builder.inactive_ranges(), builder.files_read())
+    index = builder.build(mentions)
     return AnalysisRun(
         result=analyze(index, AnalysisPolicy.from_config(config, report_scope=scope)),
         summary=RunSummary(
             projects=len(config.projects),
-            configurations=sum(len(project.configurations) for project in config.projects),
+            configurations=tuple(_analyzed_configuration(project) for project in config.projects),
             translation_units=len(sources.jobs),
         ),
         unknown_keep_rules=tuple(_unknown_keep_rules(index, sources)),
@@ -92,3 +93,9 @@ def _unknown_keep_rules(index: SymbolIndex, sources: SourceSet) -> Iterator[Unkn
         for line, marker in sorted(index.keep_markers(path).items()):
             for rule in marker.unknown_rules:
                 yield UnknownKeepRule(path, line, rule)
+
+
+def _analyzed_configuration(project: ProjectConfig) -> AnalyzedConfiguration:
+    name = project.analyzed_configuration.name
+    others = tuple(item.name for item in project.configurations if item.name != name)
+    return AnalyzedConfiguration(project.name, name, others)
