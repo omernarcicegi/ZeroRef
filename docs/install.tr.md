@@ -74,7 +74,7 @@ Bu çıktıyı görüyorsanız kurulum tamamdır.
 
 ## Kendi CCS projesinde çalıştırma
 
-**Adım 1: Projeyi CCS'te derleyin.** Kullandığınız her build configuration'ı (örneğin CPU1_RAM ve CPU1_FLASH) en az bir kez derleyin. SysConfig, `board.h` gibi dosyaları derleme sırasında her configuration'ın klasöründeki `syscfg` alt klasörüne üretir ve ZeroRef bu dosyaları oradan okur. ZeroRef bütün configuration'ları analiz eder; derlenmemiş bir configuration eksik dosyalar yüzünden kısıtlı (degraded) kalır.
+**Adım 1: Projeyi CCS'te derleyin.** ZeroRef her projede tek bir build configuration'ı analiz eder, örneğin CPU1_RAM ya da CPU1_FLASH. Analiz edeceğiniz configuration'ı en az bir kez derleyin. SysConfig, `board.h` gibi dosyaları derleme sırasında configuration'ın klasöründeki `syscfg` alt klasörüne üretir ve ZeroRef bu dosyaları oradan okur. Derlenmemiş bir configuration eksik dosyalar yüzünden kısıtlı (degraded) analiz edilir.
 
 **Adım 2: Ayar dosyasını oluşturun.** PowerShell'de projenin `.cproject` dosyasının bulunduğu klasöre geçin:
 
@@ -84,6 +84,17 @@ zeroref init --from-ccs .
 ```
 
 Bu komut CCS ayarlarını okuyup aynı klasöre `zeroref.toml` dosyasını yazar. Ekrana gelen `warning:` satırlarını not alın; ne anlama geldikleri "Sorun çıkarsa" bölümündedir.
+
+Projenin configuration'ları farklı derleniyorsa `init` hangisinin analiz edileceğini sorar. Örneğin CPU1_FLASH'ta fazladan bir `_FLASH` define'ı ya da başka dosyalar olabilir:
+
+```text
+projem: the build configurations differ. Which one should be analyzed?
+  1) CPU1_RAM
+  2) CPU1_FLASH
+choice [1-2]:
+```
+
+Numarasını ya da adını yazıp Enter'a basın. Seçim `zeroref.toml` dosyasına `configuration = "CPU1_FLASH"` satırı olarak yazılır; diğer configuration'ı analiz etmek için bu satırdaki adı değiştirmek yeterlidir. Soru sorulmadan seçmek için `--configuration` ekleyin: `zeroref init --from-ccs . --configuration CPU1_FLASH`. Configuration'lar aynı derleniyorsa soru sorulmaz ve ilki analiz edilir.
 
 `init`, projenin kullandığı C2000Ware'i CCS'in ürünleri kurduğu `C:\ti` klasöründe ve onun bir alt klasöründe (örneğin `C:\ti\c2000`) arar. Bulduğu her ürün için `found C2000WARE 5.04.00.00 in C:\ti\c2000\C2000Ware_5_04_00_00` gibi bir satır yazar ve C2000Ware klasörünü `zeroref.toml` dosyasına kendisi ekler. Hiçbir ürün bulamazsa `no TI products found in C:\ti` yazar. Bu satırı görürseniz ya da C2000Ware başka bir yerde kuruluysa, kurulu olduğu klasörü ya da onun bir üst klasörünü verin:
 
@@ -126,6 +137,8 @@ Her bulgu, satırın sonundaki etiketlere göre üç gruptan birine girer:
 
 **Kısıtlı analiz uyarısı:** Çıktıda `analiz KISITLI (DEGRADED)` satırı varsa bazı dosyalar tam ayrıştırılamamıştır ve bütün bulgular belirsiz sayılır. Nedeni neredeyse her zaman eksik bir header'dır. Çözümü "Sorun çıkarsa" bölümündedir.
 
+**Analiz edilen configuration:** Birden çok configuration'ı olan bir projede özet satırından önce `projem derleme konfigürasyonu: CPU1_FLASH (analiz edilmeyen: CPU1_RAM)` gibi bir satır yer alır. HTML raporda aynı bilgi başlıktaki "Derleme konfigürasyonları" satırındadır. Analiz edilmeyen configuration'ın kodu derlenmez. Yalnızca orada okunan bir değişken, örneğin bir `#ifdef _RAM` bloğunda ya da yalnızca CPU1_RAM'in derlediği bir dosyada okunan, "kullanılmıyor" diye `[uncertain]` etiketiyle raporlanır. Böyle bir bulguyu kontrol ederken diğer configuration'ı da düşünün.
+
 **Değerlendirilemeyen semboller:** Ayrıştırma hatası olan bir dosyada ZeroRef iki tür kodu göremez: hatalı satırları ve türü tanınmayan alanların bütün kullanımlarını. Türün tanınmaması, örneğin `Uint16`'yı tanımlayan header bulunamadığında olur. Kullanımı bu yüzden görünmüyor olabilecek bir sembol bulgu olarak yazılmaz. Bulgulardan sonra bir `note:` satırında "değerlendirilemedi" diye listelenir:
 
 ```text
@@ -163,7 +176,8 @@ Ekranda görülen mesaja göre yapılacaklar:
 
 | Mesaj | Ne yapılmalı |
 | --- | --- |
-| `SysConfig output not found for <configuration>; build the project in CCS once ...` | O configuration'ı CCS'te derleyip `zeroref analyze` komutunu yeniden çalıştırın. Hiç kullanılmayan bir configuration ise `zeroref.toml` içindeki bloğunu silebilirsiniz. |
+| `the build configurations of <proje> differ in ...; choose the one to analyze with a line configuration = "..." under [[projects]]` | `zeroref.toml`, configuration seçimi gelmeden önceki bir ZeroRef sürümüyle oluşturulmuş. Mesajdaki `configuration = "..."` satırını `zeroref.toml` içinde `[[projects]]` bölümüne, ilk `[[projects.configurations]]` satırından önce ekleyin. Tırnak içine analiz etmek istediğiniz configuration'ın adını yazın. Dosyayı `--force` ile yeniden oluşturmak da olur, ama bu elle yaptığınız değişiklikleri siler. |
+| `SysConfig output not found for <configuration>; build the project in CCS once ...` | Analiz edilen configuration'ı CCS'te derleyip `zeroref analyze` komutunu yeniden çalıştırın. |
 | `the project uses CCS products (...); include paths and symbols they add were not imported` veya `${COM_TI_..._INCLUDE_PATH} is set by a CCS product and was not imported` | `init`, parantez içindeki CCS ürününü (örneğin C2000Ware ya da SysConfig) bu bilgisayarda bulamadı; ürünün eklediği include yolları aktarılmadı. Analiz bir header bulamazsa aşağıdaki satırlara bakın. |
 | `CCS product C2000WARE <sürüm> was not found ...`, `... is installed in more than one folder ...` veya `the build configurations use different versions of a CCS product ...` | `init`, C2000Ware için hangi klasörün kullanılacağına karar veremedi. Bunun üç nedeni olabilir: projenin istediği sürüm kurulu değildir, aynı sürüm birden çok klasörde kuruludur ya da configuration'lar farklı sürümler ister. ZeroRef bir projenin bütün configuration'ları için tek bir C2000Ware klasörü kullanır. Mesajda kurulu sürümler varsa, `zeroref.toml` başındaki `[variables]` bölümünde her biri için `# COM_TI_C2000WARE_INSTALL_DIR = "..."` biçiminde bir yorum satırı hazırdır. Kullanılacak satırın başındaki `# ` işaretini silin; yalnızca bir satırı açın. Hiç kurulu sürüm yazmıyorsa ya da C2000Ware başka bir klasördeyse dosyayı `--product-root` ile yeniden oluşturun (bkz. "Kendi CCS projesinde çalıştırma", Adım 2). |
 | `error: 'driverlib.h' file not found` ve `analiz KISITLI (DEGRADED)` | Eksik header. `init` çıktısında `found C2000WARE ...` satırı yoksa önce bir üst satırdaki adımı uygulayın. Hata hâlâ sürüyorsa dosyayı C2000Ware klasöründe arayın (örneğin Windows Gezgini ile `C:\ti\c2000` içinde). Bulunduğu klasörü `zeroref.toml` içinde **her** `[[projects.configurations]]` bloğunun `include_dirs` listesine ekleyin (örnek aşağıda). |
