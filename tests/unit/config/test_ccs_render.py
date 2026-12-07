@@ -1,6 +1,7 @@
 import shutil
 import tomllib
 from collections.abc import Mapping, Sequence
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -13,6 +14,7 @@ from zeroref.config.ccs_import import (
 )
 from zeroref.config.ccs_render import render_config_toml
 from zeroref.config.loader import load_config
+from zeroref.config.products import InstalledProduct
 from zeroref.discovery import SourceSet, discover_sources
 from zeroref.errors import CcsImportError
 from zeroref.model import Core
@@ -158,6 +160,23 @@ def test_undefined_variables_are_left_for_the_user_to_set(tmp_path: Path) -> Non
 
     assert '# SDK_ROOT = ""' in text
     assert "# PROJECT_ROOT" not in text
+    assert tomllib.loads(text)["variables"] == {}
+
+
+def test_installed_products_are_offered_for_an_undefined_install_folder(tmp_path: Path) -> None:
+    variable = "COM_TI_C2000WARE_INSTALL_DIR"
+    latest = InstalledProduct("C2000WARE", "26.01.00.00", Path("C:/ti/C2000Ware_26_01_00_00"))
+    older = InstalledProduct("C2000WARE", "5.02.00.00", Path("C:/ti/c2000/C2000Ware_5_02_00_00"))
+    project = replace(
+        imported("cpu1", tmp_path / "cpu1", include_dirs=(f"${{{variable}}}/driverlib",)),
+        product_candidates={variable: (latest, older)},
+    )
+
+    text = render_config_toml((project,), tmp_path)
+
+    assert f'# {variable} = "C:/ti/C2000Ware_26_01_00_00"  # C2000WARE 26.01.00.00' in text
+    assert f'# {variable} = "C:/ti/c2000/C2000Ware_5_02_00_00"  # C2000WARE 5.02.00.00' in text
+    assert f'# {variable} = ""' not in text
     assert tomllib.loads(text)["variables"] == {}
 
 

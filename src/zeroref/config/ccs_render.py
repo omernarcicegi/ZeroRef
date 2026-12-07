@@ -6,6 +6,7 @@ from pathlib import Path
 
 from zeroref.config.ccs_import import ImportedProject
 from zeroref.config.loader import BUILTIN_VARIABLES
+from zeroref.config.products import InstalledProduct
 from zeroref.config.schema import SUPPORTED_SCHEMA_VERSION
 from zeroref.errors import CcsImportError
 
@@ -27,7 +28,8 @@ def render_config_toml(
     A variable goes to the workspace ``[variables]`` table when every project
     that uses it gives it the same value, otherwise to the project's own table.
     Variables nobody uses are left out; used but undefined ones are listed as
-    comments for the user to fill in.
+    comments for the user to fill in, with the installed products that could
+    give an install folder its value.
     """
     roots = _relative_roots(projects, workspace_root)
     used = [project.used_variables() for project in projects]
@@ -48,11 +50,26 @@ def render_config_toml(
         if undefined:
             lines.append("# Used by the projects but not defined by them; set them here")
             lines.append("# or in the environment:")
-            lines.extend(f'# {name} = ""' for name in undefined)
+            candidates = {
+                name: products
+                for project in projects
+                for name, products in project.product_candidates.items()
+            }
+            for name in undefined:
+                lines.extend(_undefined_lines(name, candidates.get(name, ())))
         lines.append("")
     for project, root, variables in zip(projects, roots, own, strict=True):
         lines.extend(_project_lines(project, root, variables))
     return "\n".join(lines)
+
+
+def _undefined_lines(name: str, candidates: Sequence[InstalledProduct]) -> list[str]:
+    if not candidates:
+        return [f'# {name} = ""']
+    return [
+        f"# {_toml_assignment(name, product.root.as_posix())}  # {product.name} {product.version}"
+        for product in candidates
+    ]
 
 
 def _relative_roots(projects: Sequence[ImportedProject], workspace_root: Path) -> list[str]:

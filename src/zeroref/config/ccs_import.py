@@ -27,6 +27,14 @@ from zeroref.config.loader import (
     PROJECT_LOC_VARIABLE,
     PROJECT_ROOT_VARIABLE,
 )
+from zeroref.config.products import (
+    InstalledProduct,
+    ProductRequirement,
+    install_dir_variable,
+    matching_products,
+    parse_products,
+    same_version,
+)
 from zeroref.config.schema import DEFAULT_SOURCE_GLOBS, VARIABLE_NAME
 from zeroref.discovery import file_kind
 from zeroref.errors import CcsImportError
@@ -83,10 +91,12 @@ _ANY_REFERENCE = re.compile(r"\$\{([^${}]*)\}")
 _PLAIN_REFERENCE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
 _WORKSPACE_LOCATION = re.compile(r"\$\{workspace_loc:/?([^${}]*)\}")
 _ENVIRONMENT_REFERENCE = re.compile(r"\$\{env_var:(\w+)\}")
+_PARENT_REFERENCE = re.compile(r"\$\{PARENT-(\d+)-(\w+)\}")
 # The compiler's own headers are replaced by ZeroRef's, so its paths are dropped.
 _COMPILER_VARIABLE_PREFIX = "CG_TOOL_"
 # CCS products expand these to several paths or symbols at build time.
-_PRODUCT_LIST_VARIABLE = re.compile(r"(?:COM_TI_\w+|SYSCONFIG_TOOL)_(?:INCLUDE_PATH|SYMBOLS)")
+_PRODUCT_LIST_VARIABLE = re.compile(r"(?:COM_TI_(\w+)|SYSCONFIG_TOOL)_(?:INCLUDE_PATH|SYMBOLS)")
+_PRODUCT_ROOT_ADVICE = "or run init again with --product-root"
 _BUILD_DIRECTORY_REFERENCE = f"${{{PROJECT_BUILD_DIR_VARIABLE}}}"
 _SYSCONFIG_INCLUDE = f"{_BUILD_DIRECTORY_REFERENCE}/syscfg"
 _ECLIPSE_SYSCONFIG_ADVICE = "build the project in CCS once so the generated files can be read"
@@ -116,7 +126,11 @@ class ImportedConfiguration:
 
 @dataclass(frozen=True, slots=True)
 class ImportedProject:
-    """One CCS project. Paths and patterns keep their ``${NAME}`` references."""
+    """One CCS project. Paths and patterns keep their ``${NAME}`` references.
+
+    ``product_candidates`` lists, for an install folder variable that no single
+    installed product fits, the installed products of that name.
+    """
 
     name: str
     root: Path
@@ -124,6 +138,7 @@ class ImportedProject:
     sources: tuple[str, ...] = DEFAULT_SOURCE_GLOBS
     variables: Mapping[str, str] = field(default_factory=dict)
     warnings: tuple[str, ...] = ()
+    product_candidates: Mapping[str, tuple[InstalledProduct, ...]] = field(default_factory=dict)
 
     def used_variables(self) -> set[str]:
         """Names the project's settings refer to, following its own variables."""
@@ -150,23 +165,29 @@ def is_ccs_project_file(path: PurePath) -> bool:
     return path.name == _CPROJECT_FILE or path.suffix.lower() == _PROJECTSPEC_SUFFIX
 
 
-def import_ccs_projects(path: Path) -> tuple[ImportedProject, ...]:
-    """Import a CCS project folder, its ``.cproject``/``.project`` or a ``.projectspec``."""
+def import_ccs_projects(
+    path: Path, installed: Sequence[InstalledProduct] = ()
+) -> tuple[ImportedProject, ...]:
+    """Import a CCS project folder, its ``.cproject``/``.project`` or a ``.projectspec``.
+
+    ``installed`` are the TI products found on this computer; the install folders
+    of the products a project uses are taken from them.
+    """
     path = path.resolve()
     if not path.exists():
         raise CcsImportError(f"CCS project not found: {path}")
     if path.is_file():
         if path.suffix.lower() == _PROJECTSPEC_SUFFIX:
-            return _import_projectspec(path)
+            return _import_projectspec(path, installed)
         if path.name not in {_CPROJECT_FILE, _PROJECT_FILE}:
             raise CcsImportError(f"{path} is not a .cproject, .project or .projectspec file")
         path = path.parent
     if (path / _CPROJECT_FILE).is_file():
-        return (_import_eclipse_project(path),)
+        return (_import_eclipse_project(path, installed),)
     specs = sorted(path.glob(f"*{_PROJECTSPEC_SUFFIX}"))
     if not specs:
         raise CcsImportError(f"no CCS project in {path} (expected .cproject or .projectspec)")
-    return tuple(project for spec in specs for project in _import_projectspec(spec))
+    return tuple(project for spec in specs for project in _import_projectspec(spec, installed))
 
 
 @dataclass(slots=True)
@@ -175,11 +196,33 @@ class _Context:
 
     name: str
     root: Path
+    installed: Sequence[InstalledProduct] = ()
     warnings: list[str] = field(default_factory=list)
+    # The products the project builds with, by the variable of their install folder.
+    # Build configurations may ask for different versions of one product.
+    products: dict[str, list[ProductRequirement]] = field(default_factory=dict)
 
     def warn(self, message: str) -> None:
         if message not in self.warnings:
             self.warnings.append(message)
+
+    def require(self, entries: Iterable[str]) -> None:
+        for requirement in parse_products(entries):
+            known = self.products.setdefault(install_dir_variable(requirement.name), [])
+            if not any(_same_release(requirement, other) for other in known):
+                known.append(requirement)
+
+    def installed_product(self, variable: str) -> InstalledProduct | None:
+        """The installed product for an install folder variable, when exactly one fits.
+
+        None as well when the build configurations ask for different versions, since
+        the variable has one value for all of them.
+        """
+        requirements = self.products.get(variable, [])
+        if len(requirements) != 1:
+            return None
+        matches = matching_products(requirements[0], self.installed)
+        return matches[0] if len(matches) == 1 else None
 
 
 @dataclass(frozen=True, slots=True)
@@ -205,13 +248,15 @@ def _read_xml(path: Path) -> Element:
 # --- Eclipse projects (.cproject + .project) ---------------------------------
 
 
-def _import_eclipse_project(directory: Path) -> ImportedProject:
+def _import_eclipse_project(
+    directory: Path, installed: Sequence[InstalledProduct]
+) -> ImportedProject:
     cproject_path = directory / _CPROJECT_FILE
     cproject = _read_xml(cproject_path)
     description_path = directory / _PROJECT_FILE
     description = _read_xml(description_path) if description_path.is_file() else None
     name = (description.findtext("name") if description is not None else None) or directory.name
-    context = _Context(name.strip(), directory)
+    context = _Context(name.strip(), directory, installed)
     variables: dict[str, str] = {}
     links: dict[str, _Link] = {}
     if description is not None:
@@ -346,7 +391,7 @@ def _eclipse_configuration(
             defines.extend(values)
         elif option_name in _ARCHITECTURE_OPTIONS:
             options.extend(_architecture_option(option_name, option))
-    _warn_products(context, tags.get(_PRODUCTS_TAG, "").split(";"))
+    context.require(tags.get(_PRODUCTS_TAG, "").split(";"))
     exclude: list[str] = []
     folders: list[str] = []
     for entry in build.iterfind("sourceEntries/entry"):
@@ -457,19 +502,25 @@ class _Placement:
         return found or [include]
 
 
-def _import_projectspec(spec: Path) -> tuple[ImportedProject, ...]:
+def _import_projectspec(
+    spec: Path, installed: Sequence[InstalledProduct]
+) -> tuple[ImportedProject, ...]:
     document = _read_xml(spec)
-    projects = tuple(_spec_project(element, spec) for element in document.iter("project"))
+    projects = tuple(
+        _spec_project(element, spec, installed) for element in document.iter("project")
+    )
     if not projects:
         raise CcsImportError(f"{spec}: no project defined in the projectspec")
     return projects
 
 
-def _spec_project(element: Element, spec: Path) -> ImportedProject:
+def _spec_project(
+    element: Element, spec: Path, installed: Sequence[InstalledProduct]
+) -> ImportedProject:
     name = element.get("name", "").strip()
     if not name:
         raise CcsImportError(f"{spec}: a project has no name")
-    context = _Context(name, spec.parent)
+    context = _Context(name, spec.parent, installed)
     variables: dict[str, str] = {}
     for item in element.iterfind("pathVariable"):
         _add_variable(variables, item.get("name", ""), _spec_path(item.get("path", "")), context)
@@ -497,7 +548,7 @@ def _spec_project(element: Element, spec: Path) -> ImportedProject:
             build_rules.append((pattern, None))
         elif applicable := item.get("applicableConfigurations"):
             build_rules.append((pattern, frozenset(applicable.replace(" ", "").split(","))))
-    _warn_products(context, element.get("products", "").split(";"))
+    context.require(element.get("products", "").split(";"))
     configurations = [
         _spec_configuration(configuration, element, context, placement, build_rules)
         for configuration in element.iterfind("configuration")
@@ -612,6 +663,7 @@ def _finish(
         sources=_unique(sources),
         variables=dict(variables),
     )
+    project = _with_product_folders(project, context)
     missing_output = [
         configuration.name
         for configuration in configurations
@@ -622,13 +674,84 @@ def _finish(
         context.warn(
             f"SysConfig output not found for {', '.join(missing_output)}; {sysconfig_advice}"
         )
-    for name in sorted(project.used_variables() & variables.keys()):
-        value = variables[name]
+    for name in sorted(project.used_variables() & project.variables.keys()):
+        value = project.variables[name]
         if "${" not in value and _is_absolute(value) and not Path(value).exists():
             context.warn(
                 f"variable {name} points to {value}, which does not exist on this computer"
             )
     return replace(project, warnings=tuple(context.warnings))
+
+
+def _with_product_folders(project: ImportedProject, context: _Context) -> ImportedProject:
+    """Set the install folders the project uses to the installed products that fit."""
+    variables = dict(project.variables)
+    candidates: dict[str, tuple[InstalledProduct, ...]] = {}
+    explained: set[str] = set()
+    for variable in sorted((project.used_variables() & context.products.keys()) - variables.keys()):
+        product = context.installed_product(variable)
+        if product is not None:
+            variables[variable] = product.root.as_posix()
+            continue
+        requirements = context.products[variable]
+        any_version = ProductRequirement(requirements[0].name, None)
+        same_name = matching_products(any_version, context.installed)
+        context.warn(_missing_product(requirements, variable, same_name))
+        explained.add(variable)
+        if same_name:
+            candidates[variable] = same_name
+    unresolved = [
+        requirements[0].name
+        for variable, requirements in context.products.items()
+        if variable not in explained and context.installed_product(variable) is None
+    ]
+    if unresolved:
+        context.warn(
+            f"the project uses CCS products ({', '.join(unresolved)}); include paths and "
+            "symbols they add were not imported"
+        )
+    return replace(project, variables=variables, product_candidates=candidates)
+
+
+def _same_release(first: ProductRequirement, second: ProductRequirement) -> bool:
+    if first.version is None or second.version is None:
+        return first.version is second.version
+    return same_version(first.version, second.version)
+
+
+def _missing_product(
+    requirements: Sequence[ProductRequirement],
+    variable: str,
+    same_name: Sequence[InstalledProduct],
+) -> str:
+    if len(requirements) > 1:
+        return (
+            f"the build configurations use different versions of a CCS product "
+            f"({', '.join(map(str, requirements))}) and {variable} has one value for all of "
+            "them; set it to the one to use"
+        )
+    requirement = requirements[0]
+    matches = matching_products(requirement, same_name)
+    if len(matches) > 1:
+        return (
+            f"CCS product {requirement} is installed in more than one folder "
+            f"({_listed(matches)}); set {variable} to the one CCS uses"
+        )
+    if same_name:
+        return (
+            f"CCS product {requirement} was not found; installed: {_listed(same_name)}; "
+            f"set {variable} to the one to use, {_PRODUCT_ROOT_ADVICE}"
+        )
+    return (
+        f"CCS product {requirement} was not found; set {variable} to its install folder, "
+        f"{_PRODUCT_ROOT_ADVICE}"
+    )
+
+
+def _listed(products: Iterable[InstalledProduct]) -> str:
+    return ", ".join(
+        f"{product.name} {product.version} in {product.root.as_posix()}" for product in products
+    )
 
 
 def _add_variable(variables: dict[str, str], name: str, value: str, context: _Context) -> None:
@@ -677,7 +800,13 @@ def _translate(
     for name in _ANY_REFERENCE.findall(text):
         if name.startswith(_COMPILER_VARIABLE_PREFIX):
             return None
-        if _PRODUCT_LIST_VARIABLE.fullmatch(name):
+        product_list = _PRODUCT_LIST_VARIABLE.fullmatch(name)
+        if product_list is not None:
+            product = product_list.group(1)
+            # Measured with CCS 21 and C2000Ware: these add nothing to the compiler
+            # command, which finds the product's headers through its install folder.
+            if product and context.installed_product(install_dir_variable(product)):
+                return None
             context.warn(
                 f"{original} is set by a CCS product and was not imported; add what it "
                 "stands for to include_dirs or defines"
@@ -703,6 +832,9 @@ def _eclipse_references(text: str, original: str, context: _Context, configurati
     text = _WORKSPACE_LOCATION.sub(
         lambda match: _workspace_location(match.group(1), original, context), text
     )
+    text = _PARENT_REFERENCE.sub(
+        lambda match: f"${{{match.group(2)}}}" + "/.." * int(match.group(1)), text
+    )
     return _ENVIRONMENT_REFERENCE.sub(r"${\1}", text)
 
 
@@ -714,15 +846,6 @@ def _workspace_location(argument: str, original: str, context: _Context) -> str:
         base = f"{_PROJECT_LOC_REFERENCE}/../{project}"
         context.warn(f"{original} refers to project {project}, assumed to be next to this one")
     return f"{base}/{rest}" if rest else base
-
-
-def _warn_products(context: _Context, entries: Iterable[str]) -> None:
-    products = [entry.partition(":")[0].strip() for entry in entries if entry.strip()]
-    if products:
-        context.warn(
-            f"the project uses CCS products ({', '.join(products)}); include paths and "
-            "symbols they add were not imported"
-        )
 
 
 def _with_abi(options: Sequence[str], output_format: str) -> tuple[str, ...]:

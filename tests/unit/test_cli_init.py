@@ -1,4 +1,6 @@
+import json
 import shutil
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -9,6 +11,12 @@ from zeroref.errors import ExitCode
 from zeroref.model import Core
 
 FIXTURES = Path(__file__).parents[1] / "fixtures" / "ccs"
+
+
+@pytest.fixture(autouse=True)
+def no_default_product_roots(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep the TI products installed on this computer out of the tests."""
+    monkeypatch.setattr("zeroref.cli.default_product_roots", tuple)
 
 
 @pytest.fixture
@@ -195,3 +203,87 @@ def test_init_core_cannot_be_combined_with_ccs_projects(
 
     assert raised.value.code == ExitCode.ERROR
     assert "--core: not allowed with argument --from-ccs" in capsys.readouterr().err
+
+
+INSTALL_DIR = "COM_TI_C2000WARE_INSTALL_DIR"
+
+
+def install_c2000ware(root: Path, version: str) -> Path:
+    product = root / "c2000" / f"C2000Ware_{version.replace('.', '_')}"
+    (product / ".metadata").mkdir(parents=True)
+    metadata = {"name": "C2000WARE", "version": version, "includePaths": [".."]}
+    (product / ".metadata/sdk.json").write_text(json.dumps(metadata), encoding="utf-8")
+    return product.resolve()
+
+
+@pytest.fixture
+def product_project(workspace: Path) -> str:
+    """cm_app, built with C2000Ware 5.02 from the folder CCS found it in."""
+    project_file = workspace / "cm_app/.project"
+    text = project_file.read_text(encoding="utf-8")
+    project_file.write_text(
+        text.replace("file:/opt/ti/c2000/C2000Ware_5_02_00_00", f"$%7B{INSTALL_DIR}%7D"),
+        encoding="utf-8",
+    )
+    return "cm_app"
+
+
+def test_init_takes_the_install_folder_of_a_product_from_a_product_root(
+    workspace: Path, product_project: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    product = install_c2000ware(tmp_path / "ti", "5.02.00.00")
+
+    exit_code = main(
+        ["init", "--from-ccs", product_project, "--product-root", str(tmp_path / "ti")]
+    )
+
+    text = (workspace / "zeroref.toml").read_text(encoding="utf-8")
+    output = capsys.readouterr()
+    assert exit_code == ExitCode.OK
+    assert tomllib.loads(text)["variables"][INSTALL_DIR] == product.as_posix()
+    load_config(workspace / "zeroref.toml")
+    assert f"found C2000WARE 5.02.00.00 in {product}" in output.out
+    assert "note: edit the configuration" not in output.err
+
+
+def test_init_offers_the_installed_versions_when_none_fits(
+    workspace: Path, product_project: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    product = install_c2000ware(tmp_path / "ti", "26.01.00.00")
+
+    main(["init", "--from-ccs", product_project, "--product-root", str(tmp_path / "ti")])
+
+    text = (workspace / "zeroref.toml").read_text(encoding="utf-8")
+    assert f'# {INSTALL_DIR} = "{product.as_posix()}"  # C2000WARE 26.01.00.00' in text
+    assert "--product-root" in capsys.readouterr().err
+
+
+def test_init_names_the_folders_it_searched_when_it_finds_no_product(
+    workspace: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    empty = tmp_path / "empty"
+    empty.mkdir()
+
+    main(["init", "--from-ccs", "cm_app", "--product-root", str(empty)])
+
+    assert f"no TI products found in {empty}" in capsys.readouterr().out
+
+
+def test_init_product_root_needs_ccs_projects(
+    plain_tree: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    exit_code = main(["init", "--product-root", "ti"])
+
+    assert exit_code == ExitCode.ERROR
+    assert "--product-root" in capsys.readouterr().err
+    assert not (plain_tree / "zeroref.toml").exists()
+
+
+def test_init_rejects_a_product_root_that_is_not_a_folder(
+    workspace: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    exit_code = main(["init", "--from-ccs", "cm_app", "--product-root", "missing"])
+
+    assert exit_code == ExitCode.ERROR
+    assert "missing" in capsys.readouterr().err
+    assert not (workspace / "zeroref.toml").exists()
