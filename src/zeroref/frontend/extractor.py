@@ -55,6 +55,7 @@ from zeroref.model import (
     SymbolDecl,
     SymbolKind,
     TranslationUnitFacts,
+    UnionBranch,
     WholeObjectUse,
 )
 
@@ -125,6 +126,11 @@ class _Node(Frame):
     scope: str | None = None  # qualified name of a record or function
     owner_id: str | None = None  # of the record that members of a record are accessed through
     in_union: bool = False  # a record whose members share the storage of a union
+    # Tells records apart in union branches: clang gives sibling anonymous
+    # records in one record the same USR, so theirs adds where they are.
+    storage_id: str | None = None
+    # Of an anonymous member record: the unions around it and the alternative holding it.
+    union_branches: tuple[UnionBranch, ...] = ()
     packed: bool = False
     is_definition: bool = False
     children: list[Cursor] = field(default_factory=list)
@@ -293,6 +299,10 @@ class _Extractor:
         if visit in self._visited_records:
             return False
         self._visited_records.add(visit)
+        node.storage_id = node.symbol_id
+        if cursor.is_anonymous():
+            start = self._span(cursor).start
+            node.storage_id = f"{node.symbol_id}{_FILE_MARK}{start.path}:{start.offset}"
         self._place_record(node, path[-2])
         node.packed = any(kind_of(child) == CursorKind.PACKED_ATTR for child in node.children)
         if _TAG_USR.search(node.symbol_id) and not cursor.is_anonymous():
@@ -316,6 +326,7 @@ class _Extractor:
             # the enclosing record, which also holds their storage.
             node.owner_id = parent.owner_id
             node.in_union = parent.kind == CursorKind.UNION_DECL or parent.in_union
+            node.union_branches = _in_branch(parent, node.storage_id)
 
     def _field(self, node: _Node, path: list[_Node]) -> bool:
         record = path[-2]
@@ -326,7 +337,7 @@ class _Extractor:
             attributes.add(SymbolAttribute.UNION_MEMBER)
         if record.packed:
             attributes.add(SymbolAttribute.PACKED)
-        self._add_object(node.cursor, SymbolKind.MEMBER, record.scope, attributes, record.owner_id)
+        self._add_object(node.cursor, SymbolKind.MEMBER, record.scope, attributes, record)
         return True
 
     def _variable(self, node: _Node, path: list[_Node]) -> bool:
@@ -526,13 +537,13 @@ class _Extractor:
         kind: SymbolKind,
         scope: str | None,
         attributes: set[SymbolAttribute],
-        record_id: str | None = None,
+        record: _Node | None = None,
     ) -> None:
         if _is_volatile(cursor):
             attributes.add(SymbolAttribute.VOLATILE)
         if self._has_errors and capi().is_invalid_declaration(cursor):
             attributes.add(SymbolAttribute.INVALID)
-        self._add_symbol(cursor, kind, scope, frozenset(attributes), record_id)
+        self._add_symbol(cursor, kind, scope, frozenset(attributes), record)
 
     def _add_symbol(
         self,
@@ -540,8 +551,9 @@ class _Extractor:
         kind: SymbolKind,
         scope: str | None,
         attributes: frozenset[SymbolAttribute] = frozenset(),
-        record_id: str | None = None,
+        record: _Node | None = None,
     ) -> None:
+        """Add a symbol; ``record`` is the record node of a member."""
         span = self._span(cursor)
         symbol_id = self._symbol_id(cursor)
         name = str(cursor.spelling)
@@ -556,9 +568,10 @@ class _Extractor:
                 span=span,
                 extent=self._extent(cursor, span),
                 is_definition=is_definition,
-                record_id=record_id,
+                record_id=record.owner_id if record is not None else None,
                 attributes=attributes,
                 type_record_id=self._type_record_id(cursor, kind),
+                union_branches=_in_branch(record, symbol_id) if record is not None else (),
             ),
         )
 
@@ -831,6 +844,13 @@ def _span_at(path: str, source: bytes, start: int, end: int) -> SourceSpan:
     line_start = source.rfind(b"\n", 0, start) + 1
     line = source.count(b"\n", 0, start) + 1
     return SourceSpan(SourcePos(path, start, line, start - line_start + 1), end)
+
+
+def _in_branch(record: _Node, member_id: str | None) -> tuple[UnionBranch, ...]:
+    """The union branches of a member of ``record``: those of the record, and its own if a union."""
+    if record.kind != CursorKind.UNION_DECL or record.storage_id is None or member_id is None:
+        return record.union_branches
+    return (*record.union_branches, UnionBranch(record.storage_id, member_id))
 
 
 def _skip(node: _Node, path: list[_Node]) -> bool:

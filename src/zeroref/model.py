@@ -165,6 +165,18 @@ class SourceSpan:
 
 
 @dataclass(frozen=True, slots=True)
+class UnionBranch:
+    """The alternative of a union that holds a member.
+
+    An alternative is a member of the union, or an anonymous record in it,
+    whose members then share that alternative.
+    """
+
+    union_id: str
+    branch_id: str
+
+
+@dataclass(frozen=True, slots=True)
 class SymbolDecl:
     # The clang USR. Location-based USRs (nested anonymous records) also carry
     # the declaring file, so equal names in different headers stay apart.
@@ -181,6 +193,9 @@ class SymbolDecl:
     attributes: frozenset[SymbolAttribute]
     # The struct or union that an object or typedef is, or is an array of.
     type_record_id: str | None = None
+    # For a member, every union whose storage it shares, outermost first: the
+    # union it is declared in and those around the anonymous records holding it.
+    union_branches: tuple[UnionBranch, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

@@ -29,6 +29,11 @@ typedef struct { uint16_t id; Flags flags; } Device;
 typedef struct { uint16_t tag; union { uint16_t i; uint16_t f; }; } Tagged;
 typedef union { uint32_t all; struct { uint16_t lo; uint16_t hi; }; } Halves;
 typedef union { struct { uint16_t x0; uint16_t x1; }; struct { uint32_t y; }; } Views;
+typedef struct { union { uint16_t a0; uint16_t a1; }; union { uint16_t b0; uint16_t b1; }; } Pair;
+typedef union {
+    struct { union { uint16_t n0; uint16_t n1; }; uint16_t n2; };
+    uint32_t n3;
+} Nested;
 """
 
 FindingOutcome = tuple[RuleId, Confidence, Fixability]
@@ -95,6 +100,14 @@ READ_THROUGH_ANOTHER_MEMBER = {
         "Views::x0",
         "Views v;\nint main(void) { v.x0 = 1; return (int)v.y; }\n",
     ),
+    "the outer union around nested anonymous records": (
+        "Nested::n0",
+        "Nested n;\nint main(void) { n.n0 = 1; return (int)n.n3; }\n",
+    ),
+    "the inner union of nested anonymous records": (
+        "Nested::n0",
+        "Nested n;\nint main(void) { n.n0 = 1; return n.n1; }\n",
+    ),
 }
 
 
@@ -135,6 +148,18 @@ NOT_READ_THROUGH_ANOTHER_MEMBER = {
         "Tagged::tag",
         "Tagged t;\nint main(void) { t.tag = 1; return t.i; }\n",
     ),
+    "another member of the same anonymous struct in the union": (
+        "Halves::lo",
+        "Halves h;\nint main(void) { h.lo = 1; return h.hi; }\n",
+    ),
+    "a member of another anonymous union in the struct": (
+        "Pair::a0",
+        "Pair p;\nint main(void) { p.a0 = 1; return p.b0; }\n",
+    ),
+    "a member beside the inner union in nested anonymous records": (
+        "Nested::n0",
+        "Nested n;\nint main(void) { n.n0 = 1; return n.n2; }\n",
+    ),
 }
 
 
@@ -149,14 +174,6 @@ def test_member_not_read_through_another_member_stays_certain(
     rule, confidence, _ = outcome(tmp_path, body)[member]
 
     assert (rule, confidence) == (RuleId.WRITE_ONLY_MEMBER, Confidence.CERTAIN)
-
-
-def test_members_of_an_anonymous_struct_in_a_union_count_as_overlapping(tmp_path: Path) -> None:
-    # Which members share the anonymous struct is not known, so each counts as
-    # an alternative of its own: an extra manual check, never a hidden read.
-    body = "Halves h;\nint main(void) { h.lo = 1; return h.hi; }\n"
-
-    assert outcome(tmp_path, body)["Halves::lo"][1] is Confidence.UNCERTAIN
 
 
 def test_unused_member_stays_certain_when_another_member_is_read(tmp_path: Path) -> None:

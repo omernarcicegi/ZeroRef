@@ -367,16 +367,14 @@ class _LayoutReasons:
 def _storage_sharers(
     declarations: Mapping[str, tuple[SymbolDecl, ...]],
 ) -> dict[str, frozenset[str]]:
-    """For each member inside a union, the members of the other alternatives.
+    """For each member that shares storage through a union, the members of the other alternatives.
 
-    A member marked as a union member shares the storage of its record with
-    the other such members: the record is the union itself, or it holds the
-    union as an anonymous member. Members of an anonymous struct inside the
-    union count as alternatives of their own, since which of them share that
-    struct is not known here; that only makes more findings uncertain.
+    The alternatives of a union are its members, except that the members of an
+    anonymous record in it make up one alternative together. A member inside
+    nested anonymous records shares storage through every union around it.
 
-    Members are tracked per record type, like their reads, so the sharers of
-    a struct held in a union hold wherever that struct is used.
+    Members are tracked per record type, like their reads, so a struct held in
+    a union by value shares its storage wherever that struct is used.
     """
     members: dict[str, list[SymbolDecl]] = {}
     for found in declarations.values():
@@ -399,18 +397,19 @@ def _storage_sharers(
                 pending.append(inner.type_record_id)
         return found
 
-    sharers: dict[str, set[str]] = {}
+    branches: dict[str, dict[str, set[str]]] = {}
     for record_members in members.values():
-        alternatives = [
-            under(item)
-            for item in record_members
-            if SymbolAttribute.UNION_MEMBER in item.attributes
-        ]
-        for position, alternative in enumerate(alternatives):
+        for item in record_members:
+            for branch in item.union_branches:
+                held = branches.setdefault(branch.union_id, {})
+                held.setdefault(branch.branch_id, set()).update(under(item))
+    sharers: dict[str, set[str]] = {}
+    for union_branches in branches.values():
+        for branch_id, member_ids in union_branches.items():
             others = set().union(
-                *(other for index, other in enumerate(alternatives) if index != position)
+                *(ids for other_id, ids in union_branches.items() if other_id != branch_id)
             )
-            for member_id in alternative:
+            for member_id in member_ids:
                 sharers.setdefault(member_id, set()).update(others)
     return {member_id: frozenset(found) for member_id, found in sharers.items()}
 
