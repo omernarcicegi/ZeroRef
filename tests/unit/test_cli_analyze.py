@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from zeroref.cli import default_html_report, main
-from zeroref.errors import ExitCode
+from zeroref.errors import ExitCode, SourceReadError
 
 PROJECTS = Path(__file__).parents[1] / "fixtures" / "c" / "projects"
 
@@ -127,10 +127,11 @@ def test_a_path_to_limit_the_report_must_exist(
 REPORT_TIME = datetime(2026, 12, 7, 9, 6, 17)
 
 
-def test_default_html_report_is_named_by_its_date_and_time(tmp_path: Path) -> None:
-    assert default_html_report(REPORT_TIME, tmp_path) == (
-        tmp_path / "zeroref-report_20261207_090617.html"
-    )
+def test_default_html_report_is_created_and_named_by_its_date_and_time(tmp_path: Path) -> None:
+    report = default_html_report(REPORT_TIME, tmp_path)
+
+    assert report == tmp_path / "zeroref-report_20261207_090617.html"
+    assert report.is_file()
 
 
 def test_default_html_report_of_the_same_second_gets_a_number(tmp_path: Path) -> None:
@@ -192,3 +193,19 @@ def test_an_exclude_path_without_symbols_is_a_warning(
     assert exit_code == ExitCode.FINDINGS
     assert len(reported(output.out)) == len(["gLegacyUnused", "gAppUnused", "gWrittenInLegacy"])
     assert "warning: --exclude lib*: no symbol of the analysis is defined there" in output.err
+
+
+def test_no_report_folder_is_left_when_the_report_cannot_be_made(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    workspace = copy_project("report_scope", tmp_path)
+
+    def fail(*_: object) -> str:
+        raise SourceReadError("cannot read app/main.c")
+
+    monkeypatch.setattr("zeroref.cli.render_html", fail)
+
+    exit_code = analyze_in(workspace, monkeypatch, "--format", "html")
+
+    assert exit_code == ExitCode.ERROR
+    assert not (workspace / "zeroref-reports").exists()

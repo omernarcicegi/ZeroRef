@@ -330,10 +330,8 @@ def analyze_workspace(args: argparse.Namespace) -> int:
     )
     if args.format is ReportFormat.HTML:
         sources = SourceReader(config.general.fallback_encoding)
-        output: Path = args.output or default_html_report(
-            datetime.now().astimezone(), _report_folder()
-        )
-        _deliver(render_html(report, run.summary, sources, lang), output, lang)
+        html = render_html(report, run.summary, sources, lang)
+        _deliver(html, args.output or _new_html_report(), lang)
     else:
         _deliver(render_text(report, lang), args.output, lang)
     failing = {FailOn.ANY: findings, FailOn.NEW: new, FailOn.NONE: []}[fail_on]
@@ -351,23 +349,33 @@ def _check_scope_paths(empty: Sequence[ScopePath]) -> None:
 
 
 def default_html_report(now: datetime, directory: Path) -> Path:
-    """A report file in ``directory`` named by ``now``, numbered if one of that second exists."""
+    """A new, empty report file in ``directory``, named by ``now``.
+
+    The file is created here, numbered if a report of that second exists, so
+    that two runs in the same second never write the same file.
+    """
     stem = f"{_REPORT_PREFIX}{now.strftime(_REPORT_TIME)}"
     candidate = directory / f"{stem}{_REPORT_SUFFIX}"
     number = _FIRST_REPEAT
-    while candidate.exists():
-        candidate = directory / f"{stem}_{number}{_REPORT_SUFFIX}"
-        number += 1
-    return candidate
+    while True:
+        try:
+            candidate.touch(exist_ok=False)
+        except FileExistsError:
+            candidate = directory / f"{stem}_{number}{_REPORT_SUFFIX}"
+            number += 1
+        else:
+            return candidate
 
 
-def _report_folder() -> Path:
+def _new_html_report() -> Path:
     folder = Path(DEFAULT_REPORT_FOLDER)
     try:
         folder.mkdir(exist_ok=True)
+        return default_html_report(datetime.now().astimezone(), folder)
     except OSError as error:
-        raise ReportError(f"cannot create {folder.resolve()}: {error.strerror}") from error
-    return folder
+        raise ReportError(
+            f"cannot create a report in {folder.resolve()}: {error.strerror}"
+        ) from error
 
 
 def record_baseline(args: argparse.Namespace) -> int:
