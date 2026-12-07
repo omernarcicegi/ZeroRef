@@ -124,9 +124,10 @@ def build_parser() -> argparse.ArgumentParser:
         action="append",
         default=[],
         metavar="NAME",
-        help="with --from-ccs, the build configuration to analyze of a project whose "
-        "configurations differ; can be given once for each such project. Without it, "
-        "init asks on a terminal",
+        help="with --from-ccs, the build configuration to analyze of a project with more "
+        "than one; give it once for each such project, by a name that only that project's "
+        "configurations have. Without it, init takes the first of configurations that "
+        "build alike and asks on a terminal which of differing ones to analyze",
     )
     init.add_argument("--force", action="store_true", help="overwrite an existing file")
     _add_analyze_parser(commands)
@@ -311,7 +312,7 @@ def init_workspace(args: argparse.Namespace) -> int:
 def _configuration_chooser(wanted: Sequence[str]) -> ConfigurationChooser:
     """Pick the configuration that --configuration names among a project's differing ones."""
 
-    def choose(project: str, names: tuple[str, ...]) -> str:
+    def choose(project: str, names: tuple[str, ...], *, alike: bool) -> str | None:
         named = [name for name in names if name in wanted]
         if len(named) > 1:
             raise ConfigError(
@@ -320,6 +321,8 @@ def _configuration_chooser(wanted: Sequence[str]) -> ConfigurationChooser:
             )
         if named:
             return named[0]
+        if alike:
+            return None
         if sys.stdin.isatty():
             return _ask_configuration(project, names)
         raise ConfigError(

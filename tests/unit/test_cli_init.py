@@ -1,5 +1,6 @@
 import io
 import json
+import re
 import shutil
 import sys
 import tomllib
@@ -147,6 +148,44 @@ def test_a_configuration_name_that_no_project_has_is_reported(
     assert (
         "warning: --configuration CM_FLASH names no build configuration of the imported projects"
     ) in capsys.readouterr().err
+
+
+@pytest.fixture
+def alike_example(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """The blinky example, with CPU1 configurations that build alike."""
+    target = tmp_path / "examples"
+    shutil.copytree(FIXTURES / "examples", target)
+    spec = target / "blinky/CCS/blinky.projectspec"
+    text = spec.read_text(encoding="utf-8")
+    options = dict(
+        re.findall(r'<configuration name="(CPU1_\w+)" compilerBuildOptions="([^"]*)"', text)
+    )
+    text = text.replace(options["CPU1_FLASH"], options["CPU1_RAM"])
+    text = text.replace(
+        'applicableConfigurations="CPU1_RAM"', 'applicableConfigurations="CPU1_RAM,CPU1_FLASH"'
+    )
+    text = text.replace(
+        'applicableConfigurations="CPU1_FLASH,CPU1_EXTRA"', 'applicableConfigurations=""'
+    )
+    spec.write_text(text, encoding="utf-8")
+    monkeypatch.chdir(target)
+    return target.resolve()
+
+
+@pytest.mark.parametrize(
+    ("options", "analyzed"),
+    [((), "CPU1_RAM"), (("--configuration", "CPU1_FLASH"), "CPU1_FLASH")],
+    ids=["the first", "the named one"],
+)
+def test_init_analyzes_one_of_configurations_that_build_alike(
+    alike_example: Path, options: tuple[str, ...], analyzed: str
+) -> None:
+    exit_code = main(["init", "--from-ccs", "blinky/CCS", *options])
+
+    written = tomllib.loads((alike_example / "zeroref.toml").read_text(encoding="utf-8"))
+    projects = {project["name"]: project for project in written["projects"]}
+    assert exit_code == ExitCode.OK
+    assert projects["blinky_cpu1"]["configuration"] == analyzed
 
 
 def test_a_configuration_is_only_chosen_from_ccs_projects(

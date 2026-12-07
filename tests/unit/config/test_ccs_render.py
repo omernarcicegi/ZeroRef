@@ -71,7 +71,7 @@ def render_data(projects: Sequence[ImportedProject], workspace: Path) -> dict[st
 def test_imported_workspace_loads_and_builds_the_ccs_jobs(ccs: Path) -> None:
     workspace = ccs / "workspace"
     projects = import_ccs_projects(
-        workspace / "cpu1_app", choose=lambda *_: "CPU1_FLASH"
+        workspace / "cpu1_app", choose=lambda *_, **__: "CPU1_FLASH"
     ) + import_ccs_projects(workspace / "cm_app")
 
     source_set = discover_sources(load_config(write_rendered(projects, workspace)))
@@ -90,7 +90,7 @@ def test_imported_workspace_loads_and_builds_the_ccs_jobs(ccs: Path) -> None:
 
 def test_imported_projectspec_loads_and_builds_the_ccs_jobs(ccs: Path) -> None:
     workspace = ccs / "examples"
-    projects = import_ccs_projects(workspace / "blinky/CCS", choose=lambda *_: "CPU1_RAM")
+    projects = import_ccs_projects(workspace / "blinky/CCS", choose=lambda *_, **__: "CPU1_RAM")
 
     config = load_config(write_rendered(projects, workspace))
 
@@ -206,7 +206,7 @@ def test_two_projects_with_one_name_are_rejected(tmp_path: Path) -> None:
 
 def test_the_analyzed_configuration_is_written_with_the_others_named(ccs: Path) -> None:
     workspace = ccs / "workspace"
-    projects = import_ccs_projects(workspace / "cpu1_app", choose=lambda *_: "CPU1_FLASH")
+    projects = import_ccs_projects(workspace / "cpu1_app", choose=lambda *_, **__: "CPU1_FLASH")
 
     text = render_config_toml(projects, workspace)
 

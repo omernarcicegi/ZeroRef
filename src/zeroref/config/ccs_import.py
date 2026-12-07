@@ -13,9 +13,10 @@ installed somewhere else.
 import posixpath
 import re
 import shlex
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, fields, replace
 from pathlib import Path, PurePath, PurePosixPath
+from typing import Protocol
 from urllib.parse import unquote, urlsplit
 from xml.etree.ElementTree import Element, ParseError
 
@@ -127,8 +128,15 @@ class ImportedConfiguration:
     exclude: tuple[str, ...] = ()
 
 
-# Given a project and the names of its build configurations, which differ, the one to analyze.
-ConfigurationChooser = Callable[[str, tuple[str, ...]], str]
+class ConfigurationChooser(Protocol):
+    """Picks the build configuration to analyze of a project with more than one.
+
+    ``alike`` tells whether the configurations build alike. None leaves the
+    choice to the import, which takes the first of ones alike that was built
+    and chooses none of ones that differ.
+    """
+
+    def __call__(self, project: str, names: tuple[str, ...], /, *, alike: bool) -> str | None: ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -215,9 +223,9 @@ def configurations_differ(configurations: Sequence[ImportedConfiguration]) -> bo
 
 def _settings(configuration: ImportedConfiguration) -> dict[str, object]:
     """The settings but the name, with the configuration's own build folder named alike."""
-    own_folders = [f"{root}/{configuration.name}" for root in _PROJECT_FOLDER_REFERENCES]
+    roots = "|".join(re.escape(root) for root in _PROJECT_FOLDER_REFERENCES)
     # A folder that only starts with the configuration's name is another folder.
-    own_folder = re.compile("|".join(f"{re.escape(folder)}(?=/|$)" for folder in own_folders))
+    own_folder = re.compile(rf"(?:{roots})[/\\]{re.escape(configuration.name)}(?=[/\\]|$)")
     settings: dict[str, object] = {}
     for item in fields(configuration):
         value = getattr(configuration, item.name)
@@ -716,8 +724,7 @@ def _finish(
         configuration.name
         for configuration in configurations
         if analyzed in {None, configuration.name}
-        and _SYSCONFIG_INCLUDE in configuration.include_dirs
-        and not (context.root / configuration.name / _SYSCONFIG_DIRECTORY).is_dir()
+        and _lacks_sysconfig_output(context, configuration)
     ]
     if missing_output:
         context.warn(
@@ -735,14 +742,23 @@ def _finish(
 def _analyzed_configuration(
     context: _Context, configurations: Sequence[ImportedConfiguration]
 ) -> str | None:
-    """The configuration to analyze: the first of ones alike, else the chosen one."""
+    """The chosen configuration; without a choice, the first of ones alike that was built."""
     if len(configurations) < _CHOICE:
         return None
-    if not configurations_differ(configurations):
-        return configurations[0].name
-    if context.choose is None:
-        return None
-    return context.choose(context.name, tuple(item.name for item in configurations))
+    alike = not configurations_differ(configurations)
+    names = tuple(item.name for item in configurations)
+    chosen = context.choose(context.name, names, alike=alike) if context.choose else None
+    if chosen is not None or not alike:
+        return chosen
+    built = [item.name for item in configurations if not _lacks_sysconfig_output(context, item)]
+    return (built or names)[0]
+
+
+def _lacks_sysconfig_output(context: _Context, configuration: ImportedConfiguration) -> bool:
+    return (
+        _SYSCONFIG_INCLUDE in configuration.include_dirs
+        and not (context.root / configuration.name / _SYSCONFIG_DIRECTORY).is_dir()
+    )
 
 
 def _with_product_folders(project: ImportedProject, context: _Context) -> ImportedProject:

@@ -378,26 +378,28 @@ def test_only_the_analyzed_configuration_needs_sysconfig_output(
 ) -> None:
     shutil.rmtree(ccs / "workspace/cpu1_app/CPU1_FLASH")
 
-    (project,) = import_ccs_projects(ccs / "workspace/cpu1_app", choose=lambda *_: chosen)
+    (project,) = import_ccs_projects(ccs / "workspace/cpu1_app", choose=lambda *_, **__: chosen)
 
     assert has_warning(project, "SysConfig", "CPU1_FLASH") is warned
 
 
 def test_the_chooser_picks_among_configurations_that_differ(ccs: Path) -> None:
-    asked: list[tuple[str, tuple[str, ...]]] = []
+    asked: list[tuple[str, tuple[str, ...], bool]] = []
 
-    def choose(project: str, names: tuple[str, ...]) -> str:
-        asked.append((project, names))
+    def choose(project: str, names: tuple[str, ...], *, alike: bool) -> str:
+        asked.append((project, names, alike))
         return "CPU1_FLASH"
 
     projects = import_ccs_projects(ccs / "workspace/cpu1_app", choose=choose)
     single = import_ccs_projects(ccs / "workspace/cm_app", choose=choose)
 
     assert [project.configuration for project in (*projects, *single)] == ["CPU1_FLASH", None]
-    assert asked == [("cpu1_app", ("CPU1_RAM", "CPU1_FLASH"))]
+    assert asked == [("cpu1_app", ("CPU1_RAM", "CPU1_FLASH"), False)]
 
 
-def test_the_first_of_configurations_that_build_alike_is_analyzed(ccs: Path) -> None:
+@pytest.fixture
+def alike_blinky(ccs: Path) -> Path:
+    """The blinky projectspec with CPU1 configurations that build alike."""
     spec = ccs / "examples/blinky/CCS/blinky.projectspec"
     edit(spec, FLASH_OPTIONS, RAM_OPTIONS)
     edit(
@@ -406,13 +408,35 @@ def test_the_first_of_configurations_that_build_alike_is_analyzed(ccs: Path) -> 
         'applicableConfigurations="CPU1_RAM,CPU1_FLASH"',
     )
     edit(spec, 'applicableConfigurations="CPU1_FLASH,CPU1_EXTRA"', 'applicableConfigurations=""')
+    return spec
 
-    def never(project: str, names: tuple[str, ...]) -> str:
-        raise AssertionError(f"{project} was asked to choose among {names}")
 
-    projects = {project.name: project for project in import_ccs_projects(spec, choose=never)}
+def analyzed_cpu1(spec: Path, chosen: str | None) -> str | None:
+    asked: list[bool] = []
 
-    assert projects["blinky_cpu1"].configuration == "CPU1_RAM"
+    def choose(_project: str, _names: tuple[str, ...], *, alike: bool) -> str | None:
+        asked.append(alike)
+        return chosen
+
+    projects = {project.name: project for project in import_ccs_projects(spec, choose=choose)}
+    assert asked == [True]
+    return projects["blinky_cpu1"].configuration
+
+
+def test_the_first_of_configurations_that_build_alike_is_analyzed(alike_blinky: Path) -> None:
+    assert analyzed_cpu1(alike_blinky, None) == "CPU1_RAM"
+
+
+def test_a_configuration_named_among_ones_alike_is_analyzed(alike_blinky: Path) -> None:
+    assert analyzed_cpu1(alike_blinky, "CPU1_FLASH") == "CPU1_FLASH"
+
+
+def test_of_configurations_alike_the_first_with_sysconfig_output_is_analyzed(
+    alike_blinky: Path,
+) -> None:
+    (alike_blinky.parent / "CPU1_FLASH/syscfg").mkdir(parents=True)
+
+    assert analyzed_cpu1(alike_blinky, None) == "CPU1_FLASH"
 
 
 def test_without_a_chooser_configurations_that_differ_stay_unchosen(cpu1: ImportedProject) -> None:
@@ -432,6 +456,14 @@ def test_configurations_alike_but_for_their_build_folders_do_not_differ() -> Non
     )
 
     assert not configurations_differ((ram, flash))
+
+
+def test_build_folders_written_with_backslashes_are_alike() -> None:
+    def with_option(name: str) -> ImportedConfiguration:
+        option = f"--include_path=${{PROJECT_ROOT}}\\{name}\\syscfg"
+        return ImportedConfiguration(name, Core.C28X, compiler_options=(option,))
+
+    assert not configurations_differ((with_option("CPU1_RAM"), with_option("CPU1_FLASH")))
 
 
 @pytest.mark.parametrize(
