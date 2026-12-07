@@ -36,6 +36,8 @@ MESSAGES = {
     MessageKey.REPORT_SCOPE: "report scope: {parts}",
     MessageKey.SCOPE_INCLUDED: "included: {paths}",
     MessageKey.SCOPE_EXCLUDED: "excluded: {paths}",
+    MessageKey.ANALYZED_CONFIGURATION: "build configuration of {project}: {configuration}",
+    MessageKey.NOT_ANALYZED: "not analyzed: {names}",
     MessageKey.REPORT_WRITTEN: "report written to {path}",
     MessageKey.BASELINE_WRITTEN: "baseline written to {path} (findings: {count})",
     MessageKey.REPORT_TITLE: "ZeroRef report",

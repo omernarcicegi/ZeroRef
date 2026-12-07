@@ -27,7 +27,7 @@ from zeroref.model import (
     SymbolAttribute,
     SymbolKind,
 )
-from zeroref.report import PathFormatter, Report
+from zeroref.report import AnalyzedConfiguration, PathFormatter, Report
 from zeroref.report.text import render_text
 from zeroref.suppression import UnknownKeepRule
 
@@ -285,3 +285,34 @@ def test_paths_outside_the_root_stay_absolute(tmp_path: Path) -> None:
     outside = os.path.normcase(os.path.realpath(tmp_path.parent / "ti" / "device.h"))
 
     assert PathFormatter(tmp_path / "workspace").format(outside) == outside
+
+
+CONFIGURATIONS = (
+    AnalyzedConfiguration("cpu1", "CPU1_FLASH", ("CPU1_RAM", "CPU1_DEBUG")),
+    AnalyzedConfiguration("cm", "CM_RAM", ()),
+)
+
+
+@pytest.mark.parametrize(
+    ("lang", "line"),
+    [
+        (
+            Language.EN,
+            "build configuration of cpu1: CPU1_FLASH (not analyzed: CPU1_RAM, CPU1_DEBUG)",
+        ),
+        (
+            Language.TR,
+            "cpu1 derleme konfigürasyonu: CPU1_FLASH (analiz edilmeyen: CPU1_RAM, CPU1_DEBUG)",
+        ),
+    ],
+)
+def test_the_analyzed_configuration_of_a_project_with_others_is_named_first(
+    ws: Workspace, lang: Language, line: str
+) -> None:
+    scope = report_scope([], ["regs.h"], ws.root)
+    report = Report(run_analysis(ws, Unit(), scope=scope), ws.root, scope=scope)
+
+    text = render_text(report, lang, CONFIGURATIONS)
+
+    assert text.splitlines()[:2] == [line, render_scoped(ws, Unit(), scope, lang).splitlines()[0]]
+    assert len(text.splitlines()) == len(("configuration", "scope", "totals"))

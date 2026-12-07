@@ -404,7 +404,7 @@ def analyze_workspace(args: argparse.Namespace) -> int:
         html = render_html(report, run.summary, sources, lang)
         _deliver(html, args.output or _new_html_report(), lang)
     else:
-        _deliver(render_text(report, lang), args.output, lang)
+        _deliver(render_text(report, lang, run.summary.configurations), args.output, lang)
     failing = {FailOn.ANY: findings, FailOn.NEW: new, FailOn.NONE: []}[fail_on]
     return ExitCode.FINDINGS if failing else ExitCode.OK
 

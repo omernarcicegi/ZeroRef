@@ -88,6 +88,7 @@ def test_a_global_read_only_in_a_file_of_another_configuration_is_uncertain(
         "main.c:4:5: warning: global variable 'gTraceLevel' is never used "
         "[unused-global] [uncertain] [manual: inactive-mention]"
     ) in result.stdout.splitlines()
+    assert "build configuration of app: Release (not analyzed: Debug)" in result.stdout
 
 
 def test_members_of_layout_sensitive_records_need_manual_review(tmp_path: Path) -> None:

@@ -79,7 +79,7 @@ pre .number { display: inline-block; min-width: 4ch; margin-right: 12px; text-al
   <dt>{{ label("PROJECTS") }}</dt>
   <dd>{{ summary.projects }}</dd>
   <dt>{{ label("CONFIGURATIONS") }}</dt>
-  <dd>{{ summary.configurations }}</dd>
+  <dd>{% for line in configurations %}{% if not loop.first %}<br>{% endif %}{{ line }}{% endfor %}</dd>
   <dt>{{ label("TRANSLATION_UNITS") }}</dt>
   <dd>{{ summary.translation_units }}</dd>
 </dl>

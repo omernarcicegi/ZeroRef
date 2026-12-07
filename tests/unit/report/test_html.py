@@ -20,7 +20,7 @@ from zeroref.analysis.rules import WHOLE_WORKSPACE, ReportScope, report_scope
 from zeroref.errors import SourceReadError
 from zeroref.index import UnitProblem
 from zeroref.model import AccessKind, Language, SymbolAttribute, SymbolKind
-from zeroref.report import Report, RunSummary
+from zeroref.report import AnalyzedConfiguration, Report, RunSummary
 from zeroref.report.html import SourceReader, render_html
 from zeroref.suppression import UnknownKeepRule
 
@@ -33,7 +33,14 @@ MAIN = """\
         written = 1;
     }
 """
-SUMMARY = RunSummary(projects=1, configurations=2, translation_units=3)
+SUMMARY = RunSummary(
+    projects=2,
+    configurations=(
+        AnalyzedConfiguration("app", "Debug", ("Release",)),
+        AnalyzedConfiguration("boot", "RAM", ()),
+    ),
+    translation_units=3,
+)
 FALLBACK = "cp1254"
 
 
@@ -120,6 +127,25 @@ def test_report_shows_the_version_and_the_inputs(ws: Workspace) -> None:
 
     assert __version__ in html
     assert re.search(r"Translation units</dt>\s*<dd>3</dd>", html)
+
+
+@pytest.mark.parametrize(
+    ("lang", "names"),
+    [
+        (
+            Language.EN,
+            "Build configurations</dt>\n  <dd>app: Debug (not analyzed: Release)<br>boot: RAM",
+        ),
+        (
+            Language.TR,
+            "konfigürasyonları</dt>\n  <dd>app: Debug (analiz edilmeyen: Release)<br>boot: RAM",
+        ),
+    ],
+)
+def test_report_names_the_analyzed_configurations(
+    ws: Workspace, lang: Language, names: str
+) -> None:
+    assert f"{names}</dd>" in render(ws, unit(ws), lang=lang)
 
 
 def test_turkish_report(ws: Workspace) -> None:

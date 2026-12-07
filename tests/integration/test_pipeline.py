@@ -12,7 +12,7 @@ from zeroref.frontend.runner import JobFailure, Outcome
 from zeroref.frontend.runner import run_extraction as real_run_extraction
 from zeroref.model import RuleId, TranslationUnitFacts
 from zeroref.pipeline import run_analysis, worker_count
-from zeroref.report import RunSummary
+from zeroref.report import AnalyzedConfiguration, RunSummary
 from zeroref.suppression import UnknownKeepRule
 
 PHOTO = {
@@ -83,7 +83,11 @@ def test_summary_counts_what_was_analyzed(tmp_path: Path) -> None:
     run = run_analysis(workspace(tmp_path, PHOTO), workers=2)
 
     # Only the first of the workspace's two configurations, which are alike, is built.
-    assert run.summary == RunSummary(projects=1, configurations=1, translation_units=1)
+    assert run.summary == RunSummary(
+        projects=1,
+        configurations=(AnalyzedConfiguration("app", "Debug", ("Release",)),),
+        translation_units=1,
+    )
 
 
 def test_unknown_rules_in_keep_markers_of_project_files_are_listed(tmp_path: Path) -> None:

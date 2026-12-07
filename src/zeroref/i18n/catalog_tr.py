@@ -36,6 +36,8 @@ MESSAGES = {
     MessageKey.REPORT_SCOPE: "rapor kapsamı: {parts}",
     MessageKey.SCOPE_INCLUDED: "dahil: {paths}",
     MessageKey.SCOPE_EXCLUDED: "hariç: {paths}",
+    MessageKey.ANALYZED_CONFIGURATION: "{project} derleme konfigürasyonu: {configuration}",
+    MessageKey.NOT_ANALYZED: "analiz edilmeyen: {names}",
     MessageKey.REPORT_WRITTEN: "rapor yazıldı: {path}",
     MessageKey.BASELINE_WRITTEN: "baseline yazıldı: {path} (bulgu: {count})",
     MessageKey.REPORT_TITLE: "ZeroRef raporu",
