@@ -47,6 +47,7 @@ def test_products_of_a_project_are_parsed() -> None:
         ("26.1", "26.2", False),
         ("1.20.0.LTS", "1.20.0.lts", True),
         ("1.20.0.LTS", "1.20.0", False),
+        ("1.\u00b2", "1.\u00b2", True),
     ],
 )
 def test_versions_compare_by_their_numbers(first: str, second: str, expected: bool) -> None:
@@ -75,6 +76,42 @@ def test_tool_inside_a_product_is_part_of_it(tmp_path: Path) -> None:
     install(product, "kernel", name="FREERTOS Tool", version="0.0.1", metadata="product.json")
 
     assert [item.root for item in find_installed_products([tmp_path])] == [product]
+
+
+def test_root_that_is_a_product_is_found_once_with_its_tools(tmp_path: Path) -> None:
+    product = install(tmp_path, "c2000/C2000Ware_26_01_00_00")
+    install(product, "kernel", name="FREERTOS Tool", version="0.0.1", metadata="product.json")
+
+    found = find_installed_products([product, tmp_path])
+
+    assert [item.root for item in found] == [product]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="folder permissions are POSIX modes")
+def test_folder_that_cannot_be_read_is_skipped(tmp_path: Path) -> None:
+    product = install(tmp_path, "C2000Ware_26_01_00_00")
+    locked = tmp_path / "locked"
+    locked.mkdir()
+    locked.chmod(0)
+    try:
+        found = find_installed_products([tmp_path])
+    finally:
+        locked.chmod(0o700)
+
+    assert [item.root for item in found] == [product]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="folder permissions are POSIX modes")
+def test_root_below_a_folder_that_cannot_be_searched_is_skipped(tmp_path: Path) -> None:
+    locked = tmp_path / "locked"
+    (locked / "ti").mkdir(parents=True)
+    locked.chmod(0)
+    try:
+        found = find_installed_products([locked / "ti"])
+    finally:
+        locked.chmod(0o700)
+
+    assert found == ()
 
 
 def test_sdk_metadata_wins_over_product_metadata(tmp_path: Path) -> None:

@@ -61,21 +61,33 @@ def default_product_roots() -> tuple[Path, ...]:
 
 
 def find_installed_products(roots: Iterable[Path]) -> tuple[InstalledProduct, ...]:
-    """Products whose metadata is in a folder of a root or one level deeper.
+    """Products whose metadata is in a root, a folder of it or one level deeper.
 
-    A folder inside a product found one level up holds a tool of that product.
+    A folder inside a product already found holds a tool of that product.
     """
     found: dict[Path, InstalledProduct] = {}
-    for root in roots:
-        if not root.is_dir():
+    for given in roots:
+        if not is_folder(given):
             continue
-        for pattern in _PRODUCT_FOLDERS:
-            for folder in root.resolve().glob(pattern):
-                if folder in found or folder.parent in found:
-                    continue
-                if (product := _read_product(folder)) is not None:
-                    found[folder] = product
+        root = given.resolve()
+        candidates = [
+            root,
+            *(folder for pattern in _PRODUCT_FOLDERS for folder in root.glob(pattern)),
+        ]
+        for folder in candidates:
+            if folder in found or any(parent in found for parent in folder.parents):
+                continue
+            if (product := _read_product(folder)) is not None:
+                found[folder] = product
     return tuple(sorted(found.values(), key=lambda product: product.root.as_posix()))
+
+
+def is_folder(path: Path) -> bool:
+    """True for a folder; False also when a folder above it cannot be searched."""
+    try:
+        return path.is_dir()
+    except OSError:
+        return False
 
 
 def same_version(first: str, second: str) -> bool:
@@ -101,14 +113,19 @@ def install_dir_variable(name: str) -> str:
 
 
 def _read_product(folder: Path) -> InstalledProduct | None:
-    metadata = next((folder / name for name in _METADATA_FILES if (folder / name).is_file()), None)
-    if metadata is None:
-        return None
-    try:
-        content = json.loads(metadata.read_text(encoding="utf-8-sig"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
-        # CCS cannot read such a product either, so it is not one the project builds with.
-        return None
+    for name in _METADATA_FILES:
+        try:
+            content = json.loads((folder / name).read_text(encoding="utf-8-sig"))
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+        except (OSError, ValueError):
+            # CCS cannot read such a product either, so no project builds with it.
+            return None
+        return _described_product(content, folder)
+    return None
+
+
+def _described_product(content: object, folder: Path) -> InstalledProduct | None:
     if not isinstance(content, dict):
         return None
     name, version = content.get("name"), content.get("version")
@@ -119,7 +136,7 @@ def _read_product(folder: Path) -> InstalledProduct | None:
 
 def _version_key(version: str) -> tuple[int | str, ...]:
     parts: list[int | str] = [
-        int(part) if part.isdigit() else part.casefold()
+        int(part) if part.isdecimal() else part.casefold()
         for part in version.strip().split(_VERSION_SEPARATOR)
     ]
     while parts and parts[-1] == 0:
