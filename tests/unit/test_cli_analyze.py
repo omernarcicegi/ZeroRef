@@ -1,10 +1,11 @@
 import io
 import shutil
+from datetime import datetime
 from pathlib import Path
 
 import pytest
 
-from zeroref.cli import main
+from zeroref.cli import default_html_report, main
 from zeroref.errors import ExitCode
 
 PROJECTS = Path(__file__).parents[1] / "fixtures" / "c" / "projects"
@@ -121,3 +122,46 @@ def test_a_path_to_limit_the_report_must_exist(
 
     assert exit_code == ExitCode.ERROR
     assert "--exclude app/legacyy: no such file or folder" in capsys.readouterr().err
+
+
+REPORT_TIME = datetime(2026, 12, 7, 9, 6, 17)
+
+
+def test_default_html_report_is_named_by_its_date_and_time(tmp_path: Path) -> None:
+    assert default_html_report(REPORT_TIME, tmp_path) == (
+        tmp_path / "zeroref-report_20261207_090617.html"
+    )
+
+
+def test_default_html_report_of_the_same_second_gets_a_number(tmp_path: Path) -> None:
+    for name in ("zeroref-report_20261207_090617.html", "zeroref-report_20261207_090617_2.html"):
+        (tmp_path / name).write_text("", encoding="utf-8")
+
+    assert default_html_report(REPORT_TIME, tmp_path) == (
+        tmp_path / "zeroref-report_20261207_090617_3.html"
+    )
+
+
+def test_html_report_goes_where_output_says(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    workspace = copy_project("report_scope", tmp_path)
+
+    analyze_in(workspace, monkeypatch, "--format", "html", "--output", "report.html")
+
+    assert (workspace / "report.html").is_file()
+    assert not (workspace / "zeroref-reports").exists()
+
+
+def test_a_report_folder_that_cannot_be_made_is_an_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    workspace = copy_project("report_scope", tmp_path)
+    (workspace / "zeroref-reports").write_text("", encoding="utf-8")
+
+    exit_code = analyze_in(workspace, monkeypatch, "--format", "html")
+
+    error = capsys.readouterr().err
+    assert exit_code == ExitCode.ERROR
+    assert "cannot create" in error
+    assert error.rstrip().endswith("[ZR-C006]")

@@ -1,4 +1,5 @@
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -164,12 +165,14 @@ def test_html_report_is_written_to_a_file(tmp_path: Path) -> None:
     assert html.startswith("<!DOCTYPE html>")
 
 
-def test_html_report_has_a_default_name(tmp_path: Path) -> None:
+def test_html_report_is_named_by_its_date_and_time_in_a_folder(tmp_path: Path) -> None:
     workspace = copy_project("photo_case1", tmp_path)
 
-    zeroref(workspace, "analyze", "--format", "html")
+    result = zeroref(workspace, "analyze", "--format", "html")
 
-    assert (workspace / "zeroref-report.html").is_file()
+    [report] = (workspace / "zeroref-reports").iterdir()
+    assert re.fullmatch(r"zeroref-report_\d{8}_\d{6}\.html", report.name)
+    assert result.stdout == f"report written to {report.resolve()}\n"
 
 
 def test_text_report_can_be_written_to_a_file(tmp_path: Path) -> None:

@@ -6,6 +6,7 @@ import io
 import sys
 import traceback
 from collections.abc import Callable, Sequence
+from datetime import datetime
 from enum import StrEnum
 from pathlib import Path
 from typing import NoReturn
@@ -43,7 +44,11 @@ PROGRAM_NAME = "zeroref"
 INIT_COMMAND = "init"
 ANALYZE_COMMAND = "analyze"
 BASELINE_COMMAND = "baseline"
-DEFAULT_HTML_REPORT = "zeroref-report.html"
+DEFAULT_REPORT_FOLDER = "zeroref-reports"
+_REPORT_PREFIX = "zeroref-report_"
+_REPORT_SUFFIX = ".html"
+_REPORT_TIME = "%Y%m%d_%H%M%S"
+_FIRST_REPEAT = 2  # the number of the second report written in the same second
 DEFAULT_BASELINE = "zeroref-baseline.json"
 _UTF8 = "utf-8"
 
@@ -134,8 +139,9 @@ def _add_analyze_parser(commands: "argparse._SubParsersAction[argparse.ArgumentP
         "--output",
         type=Path,
         metavar="FILE",
-        help=f"file to write the report to (default: standard output for text, "
-        f"{DEFAULT_HTML_REPORT} for html)",
+        help=f"file to write the report to (default: standard output for text; for html, "
+        f"{DEFAULT_REPORT_FOLDER}/{_REPORT_PREFIX}YYYYMMDD_HHMMSS{_REPORT_SUFFIX} "
+        f"in local time)",
     )
     analyze.add_argument(
         "--lang",
@@ -317,15 +323,34 @@ def analyze_workspace(args: argparse.Namespace) -> int:
     )
     if args.format is ReportFormat.HTML:
         sources = SourceReader(config.general.fallback_encoding)
-        _deliver(
-            render_html(report, run.summary, sources, lang),
-            args.output or Path(DEFAULT_HTML_REPORT),
-            lang,
+        output: Path = args.output or default_html_report(
+            datetime.now().astimezone(), _report_folder()
         )
+        _deliver(render_html(report, run.summary, sources, lang), output, lang)
     else:
         _deliver(render_text(report, lang), args.output, lang)
     failing = {FailOn.ANY: findings, FailOn.NEW: new, FailOn.NONE: []}[fail_on]
     return ExitCode.FINDINGS if failing else ExitCode.OK
+
+
+def default_html_report(now: datetime, directory: Path) -> Path:
+    """A report file in ``directory`` named by ``now``, numbered if one of that second exists."""
+    stem = f"{_REPORT_PREFIX}{now.strftime(_REPORT_TIME)}"
+    candidate = directory / f"{stem}{_REPORT_SUFFIX}"
+    number = _FIRST_REPEAT
+    while candidate.exists():
+        candidate = directory / f"{stem}_{number}{_REPORT_SUFFIX}"
+        number += 1
+    return candidate
+
+
+def _report_folder() -> Path:
+    folder = Path(DEFAULT_REPORT_FOLDER)
+    try:
+        folder.mkdir(exist_ok=True)
+    except OSError as error:
+        raise ReportError(f"cannot create {folder.resolve()}: {error.strerror}") from error
+    return folder
 
 
 def record_baseline(args: argparse.Namespace) -> int:
