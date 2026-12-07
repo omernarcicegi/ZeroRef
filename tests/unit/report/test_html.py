@@ -114,19 +114,19 @@ def test_a_certain_finding_shows_its_risks_as_the_text_report_does(ws: Workspace
 @pytest.mark.parametrize(
     ("lang", "uncertain", "removal"),
     [
-        (Language.EN, "uncertain: degraded", "automatic"),
-        (Language.TR, "belirsiz: degraded", "elle"),
+        (Language.EN, "uncertain: degraded", ("automatic", "manual")),
+        (Language.TR, "belirsiz: degraded", ("otomatik", "elle")),
     ],
 )
 def test_an_uncertain_finding_names_its_reasons_and_no_way_to_remove_it(
-    ws: Workspace, lang: Language, uncertain: str, removal: str
+    ws: Workspace, lang: Language, uncertain: str, removal: tuple[str, ...]
 ) -> None:
     problems = (UnitProblem(PROJECT, "Debug", ws.path("other.c"), (), "file is locked"),)
 
     html = render(ws, unit(ws), lang=lang, problems=problems)
 
     assert f'<span class="tag caution">{uncertain}</span>' in html
-    assert f">{removal}<" not in html
+    assert [label for label in removal if f">{label}<" in html] == []
 
 
 def test_write_only_findings_list_their_writes(ws: Workspace) -> None:
