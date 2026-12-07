@@ -1,7 +1,7 @@
 #include "board.h"
 
 #pragma DATA_SECTION(gIpcBuffer, "MSGRAM_CPU1_TO_CPU2")
-uint16_t gIpcBuffer[16];            /* zr-expect: write-only-global manual */
+uint16_t gIpcBuffer[16];            /* zr-expect: write-only-global */
 
 #pragma RETAIN(gBuildId)
 const uint16_t gBuildId = 0x0102U;  /* kept for the linker */
@@ -9,7 +9,7 @@ const uint16_t gBuildId = 0x0102U;  /* kept for the linker */
 uint32_t gCalTable[4];              /* read by calib.asm */
 uint16_t gStackMarker;              /* named in the linker command file */
 volatile uint16_t gAdcReady;
-volatile uint16_t gIsrSeen;         /* zr-expect: write-only-global manual */
+volatile uint16_t gIsrSeen;         /* zr-expect: write-only-global */
 uint16_t gDebugCounter;             /* read only in the Debug build */
 uint16_t gTestHook;                 /* zr-expect: write-only-global uncertain */
 uint16_t gLedState;

@@ -12,7 +12,6 @@ from zeroref.model import (
     Confidence,
     DiagnosticSeverity,
     Finding,
-    Fixability,
     Language,
     RuleId,
     SourcePos,
@@ -184,8 +183,7 @@ def summary_lines(report: Report, lang: Language) -> Iterator[str]:
             MessageKey.SUMMARY,
             lang,
             total=len(findings),
-            auto=sum(item.fixability is Fixability.AUTO for item in findings),
-            manual=sum(item.fixability is Fixability.MANUAL for item in findings),
+            certain=sum(item.confidence is Confidence.CERTAIN for item in findings),
             uncertain=sum(item.confidence is Confidence.UNCERTAIN for item in findings),
         )
         if findings

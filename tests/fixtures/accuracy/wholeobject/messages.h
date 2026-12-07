@@ -23,7 +23,7 @@ typedef union
     struct
     {
         uint16_t enable : 1;
-        uint16_t mode : 3;      /* zr-expect: unused-member manual */
+        uint16_t mode : 3;      /* zr-expect: unused-member */
         uint16_t rsvd : 12;
     } bit;
 } ControlFlags_t;
@@ -34,7 +34,7 @@ typedef union
     uint16_t word;              /* never named, but shares the bits read as high */
     struct
     {
-        uint16_t low : 8;       /* zr-expect: write-only-member manual */
+        uint16_t low : 8;       /* zr-expect: write-only-member */
         uint16_t high : 8;
     };
 } Halves_t;

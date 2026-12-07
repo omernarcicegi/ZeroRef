@@ -18,51 +18,47 @@ from tests.accuracy.labels import (
     parse_unevaluated_labels,
     relative_path,
 )
-from zeroref.model import Confidence, Fixability, RuleId, UnevaluatedReason
-
-CERTAIN_AUTO = (Confidence.CERTAIN, Fixability.AUTO)
+from zeroref.model import Confidence, RuleId, UnevaluatedReason
 
 
 def expected(
     line: int,
     rule: RuleId,
     name: str | None = None,
-    marks: tuple[Confidence, Fixability] = CERTAIN_AUTO,
+    confidence: Confidence = Confidence.CERTAIN,
 ) -> Expected:
-    return Expected("a.c", line, rule, name, *marks)
+    return Expected("a.c", line, rule, name, confidence)
 
 
 def found(line: int, rule: RuleId, name: str = "x") -> Actual:
-    return Actual("a.c", line, rule, name, Confidence.CERTAIN, Fixability.AUTO)
+    return Actual("a.c", line, rule, name, Confidence.CERTAIN)
 
 
-def test_a_label_without_modifiers_expects_a_certain_automatic_finding() -> None:
+def test_a_label_without_modifiers_expects_a_certain_finding() -> None:
     labels = parse_labels("int x; /* zr-expect: unused-global */\n", "a.c")
 
     assert labels == [expected(1, RuleId.UNUSED_GLOBAL)]
 
 
-def test_uncertain_implies_manual() -> None:
+def test_uncertain_expects_an_uncertain_finding() -> None:
     labels = parse_labels("int x; // zr-expect: unused-global uncertain\n", "a.c")
 
-    assert (labels[0].confidence, labels[0].fixability) == (
-        Confidence.UNCERTAIN,
-        Fixability.MANUAL,
-    )
+    assert labels == [expected(1, RuleId.UNUSED_GLOBAL, confidence=Confidence.UNCERTAIN)]
 
 
 def test_one_line_can_expect_findings_about_several_names() -> None:
-    text = "int a, b; /* zr-expect: unused-global(a); write-only-global(b) manual */\n"
+    text = "int a, b; /* zr-expect: unused-global(a); write-only-global(b) uncertain */\n"
 
     labels = parse_labels(text, "a.c")
 
     assert labels == [
         expected(1, RuleId.UNUSED_GLOBAL, "a"),
-        expected(1, RuleId.WRITE_ONLY_GLOBAL, "b", (Confidence.CERTAIN, Fixability.MANUAL)),
+        expected(1, RuleId.WRITE_ONLY_GLOBAL, "b", Confidence.UNCERTAIN),
     ]
 
 
-@pytest.mark.parametrize("label", ["unused-globl", "unused-global sure"])
+# Findings are only reported now, so no label tells how one would be removed.
+@pytest.mark.parametrize("label", ["unused-globl", "unused-global sure", "unused-global manual"])
 def test_a_label_that_tests_nothing_is_an_error(label: str) -> None:
     with pytest.raises(LabelError):
         parse_labels(f"int x; /* zr-expect: {label} */\n", "a.c")
@@ -89,18 +85,16 @@ def test_a_label_naming_the_symbol_wins() -> None:
     assert result.unexpected == []
 
 
-def test_wrong_confidence_or_fixability_is_reported() -> None:
-    labels = [expected(1, RuleId.UNUSED_GLOBAL, marks=(Confidence.CERTAIN, Fixability.MANUAL))]
+def test_wrong_confidence_is_reported() -> None:
+    labels = [expected(1, RuleId.UNUSED_GLOBAL, confidence=Confidence.UNCERTAIN)]
 
     result = compare(labels, [found(1, RuleId.UNUSED_GLOBAL)])
 
-    assert result.wrongly_marked() == [
-        "a.c:1: unused-global x certain auto (expected certain manual)"
-    ]
+    assert result.wrongly_marked() == ["a.c:1: unused-global x certain (expected uncertain)"]
 
 
 def test_expected_finding_shows_its_name_and_marks() -> None:
-    assert str(expected(3, RuleId.UNUSED_GLOBAL, "a")) == "a.c:3: unused-global a certain auto"
+    assert str(expected(3, RuleId.UNUSED_GLOBAL, "a")) == "a.c:3: unused-global a certain"
 
 
 def test_labels_in_files_with_an_upper_case_suffix_are_read(tmp_path: Path) -> None:

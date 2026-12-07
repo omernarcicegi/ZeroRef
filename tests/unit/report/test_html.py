@@ -104,6 +104,31 @@ def test_each_finding_shows_its_message_tags_and_source(ws: Workspace) -> None:
     assert re.search(r"<span class=\"number\">2</span><span class=\"code\">int unusedGlobal;", html)
 
 
+def test_a_certain_finding_shows_its_risks_as_the_text_report_does(ws: Workspace) -> None:
+    html = render(ws, unit(ws))
+
+    assert '<span class="tag">certain</span>' in html
+    assert '<span class="tag caution">risk: volatile</span>' in html
+
+
+@pytest.mark.parametrize(
+    ("lang", "uncertain", "removal"),
+    [
+        (Language.EN, "uncertain: degraded", "automatic"),
+        (Language.TR, "belirsiz: degraded", "elle"),
+    ],
+)
+def test_an_uncertain_finding_names_its_reasons_and_no_way_to_remove_it(
+    ws: Workspace, lang: Language, uncertain: str, removal: str
+) -> None:
+    problems = (UnitProblem(PROJECT, "Debug", ws.path("other.c"), (), "file is locked"),)
+
+    html = render(ws, unit(ws), lang=lang, problems=problems)
+
+    assert f'<span class="tag caution">{uncertain}</span>' in html
+    assert f">{removal}<" not in html
+
+
 def test_write_only_findings_list_their_writes(ws: Workspace) -> None:
     html = render(ws, unit(ws))
 

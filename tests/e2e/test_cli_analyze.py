@@ -37,7 +37,7 @@ def test_unused_member_of_the_photo_is_one_finding(tmp_path: Path) -> None:
     assert result.stdout == (
         "types.h:4:29: warning: member 'b' of 'myType_t' is never used [unused-member]\n"
         "\n"
-        "findings: 1 (automatic: 1, manual: 0, uncertain: 0)\n"
+        "findings: 1 (certain: 1, uncertain: 0)\n"
     )
 
 
@@ -72,7 +72,7 @@ def test_member_read_only_in_another_configuration_is_uncertain(tmp_path: Path) 
     assert result.returncode == FINDINGS
     assert (
         "types.h:4:29: warning: member 'b' of 'myType_t' is never used "
-        "[unused-member] [uncertain] [manual: inactive-mention]"
+        "[unused-member] [uncertain: inactive-mention]"
     ) in result.stdout.splitlines()
 
 
@@ -86,7 +86,7 @@ def test_a_global_read_only_in_a_file_of_another_configuration_is_uncertain(
 
     assert (
         "main.c:4:5: warning: global variable 'gTraceLevel' is never used "
-        "[unused-global] [uncertain] [manual: inactive-mention]"
+        "[unused-global] [uncertain: inactive-mention]"
     ) in result.stdout.splitlines()
     assert "build configuration of app: Release (not analyzed: Debug)" in result.stdout
 
@@ -101,17 +101,17 @@ def test_a_global_read_only_in_a_header_of_another_configuration_is_uncertain(
 
     assert (
         "main.c:5:5: warning: global variable 'gTraceMask' is never used "
-        "[unused-global] [uncertain] [manual: inactive-mention]"
+        "[unused-global] [uncertain: inactive-mention]"
     ) in result.stdout.splitlines()
 
 
-def test_members_of_layout_sensitive_records_need_manual_review(tmp_path: Path) -> None:
+def test_members_of_layout_sensitive_records_carry_the_reason_as_a_risk(tmp_path: Path) -> None:
     workspace = copy_project("layout_zoo", tmp_path)
 
     result = zeroref(workspace, "analyze")
 
     reasons = {
-        line.split("'")[1]: line.rpartition("[manual: ")[2]
+        line.split("'")[1]: line.rpartition("[risk: ")[2]
         for line in result.stdout.splitlines()
         if " warning: " in line
     }
@@ -142,7 +142,7 @@ def test_parse_errors_degrade_the_report(tmp_path: Path) -> None:
     assert result.returncode == FINDINGS
     assert lines[0] == "main.c:1:10: error: 'board.h' file not found"
     assert "DEGRADED" in lines[1]
-    assert lines[2].endswith("[uncertain] [manual: degraded]")
+    assert lines[2].endswith("[uncertain: degraded]")
 
 
 def test_members_of_a_type_that_is_not_known_are_not_evaluated(tmp_path: Path) -> None:
@@ -181,7 +181,7 @@ def test_turkish_report(tmp_path: Path) -> None:
         "[write-only-member]",
         "main.c:3:33: note: 'b' burada yazılıyor",
         "",
-        "bulgular: 1 (otomatik: 1, elle: 0, belirsiz: 0)",
+        "bulgular: 1 (kesin: 1, belirsiz: 0)",
     ]
 
 

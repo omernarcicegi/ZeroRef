@@ -18,4 +18,4 @@ def pytest_terminal_summary(terminalreporter: pytest.TerminalReporter) -> None:
             f"{counts.false_negatives:>4} {counts.precision:>10.0%} {counts.recall:>8.0%}"
         )
     wrong = sum(len(comparison.wrongly_marked()) for comparison in RESULTS.values())
-    terminalreporter.write_line(f"findings with a wrong confidence or fixability: {wrong}")
+    terminalreporter.write_line(f"findings with a wrong confidence: {wrong}")

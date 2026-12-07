@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from tests.integration.test_pipeline import workspace
-from zeroref.model import Confidence, Fixability, RuleId
+from zeroref.model import Confidence, RuleId
 from zeroref.pipeline import run_analysis
 
 HEADER = """\
@@ -29,18 +29,16 @@ extern int hal_read(void);
 """
 
 
-def outcome(tmp_path: Path, body: str) -> dict[str, tuple[RuleId, Confidence, Fixability]]:
-    """Rule, confidence and fixability of each finding about a member of ``P``."""
+def outcome(tmp_path: Path, body: str) -> dict[str, tuple[RuleId, Confidence]]:
+    """Rule and confidence of each finding about a member of ``P``."""
     files = {"types.h": HEADER, "main.c": f'#include "types.h"\n{body}'}
     run = run_analysis(workspace(tmp_path, files), workers=1)
     return {
-        finding.symbol.qualified_name: (finding.rule, finding.confidence, finding.fixability)
+        finding.symbol.qualified_name: (finding.rule, finding.confidence)
         for finding in run.result.findings
         if finding.symbol.qualified_name.startswith("P::")
     }
 
-
-SEEN = (Confidence.CERTAIN, Fixability.AUTO)
 
 READ_WHOLE = {
     "address to a function without a body": (
@@ -182,7 +180,7 @@ SEEN_USES = {
 
 @pytest.mark.parametrize("body", SEEN_USES.values(), ids=SEEN_USES.keys())
 def test_member_of_a_record_used_in_sight_stays_certain(tmp_path: Path, body: str) -> None:
-    assert outcome(tmp_path, body)["P::x"] == (RuleId.WRITE_ONLY_MEMBER, *SEEN)
+    assert outcome(tmp_path, body)["P::x"] == (RuleId.WRITE_ONLY_MEMBER, Confidence.CERTAIN)
 
 
 @pytest.mark.parametrize(

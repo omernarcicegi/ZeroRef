@@ -24,7 +24,6 @@ from zeroref.model import (
     AccessKind,
     Confidence,
     Finding,
-    Fixability,
     LayoutReason,
     RiskKind,
     RiskTag,
@@ -90,8 +89,6 @@ def test_a_member_nothing_refers_to_is_unused(ws: Workspace) -> None:
             confidence=Confidence.CERTAIN,
             uncertainty=(),
             risks=(),
-            fixability=Fixability.AUTO,
-            manual_reasons=(),
             related=(),
         ),
     )
@@ -257,7 +254,8 @@ def test_a_variable_placed_by_a_pragma_is_layout_sensitive(tmp_path: Path, place
     finding = only(run_analysis(ws, Unit((counter(ws),))))
 
     assert finding.risks == (RiskTag(RiskKind.LAYOUT_SENSITIVE, LayoutReason.SECTION),)
-    assert finding.fixability is Fixability.MANUAL
+    # A risk tells what to look at before removing the symbol; the finding stays certain.
+    assert finding.confidence is Confidence.CERTAIN
 
 
 def test_a_variable_placed_by_a_section_attribute_is_layout_sensitive(ws: Workspace) -> None:
@@ -276,10 +274,6 @@ def test_a_member_named_in_inactive_code_is_uncertain(tmp_path: Path) -> None:
 
     assert finding.uncertainty == (Uncertainty.INACTIVE_MENTION,)
     assert finding.confidence is Confidence.UNCERTAIN
-    assert (finding.fixability, finding.manual_reasons) == (
-        Fixability.MANUAL,
-        ("inactive-mention",),
-    )
 
 
 def test_a_member_name_in_inactive_code_without_member_access_is_no_mention(
@@ -355,16 +349,15 @@ def test_disabled_rules_are_not_reported(tmp_path: Path) -> None:
     assert rules(run_analysis(ws, Unit((beta(ws),), (init,)))) == [RuleId.WRITE_ONLY_MEMBER]
 
 
-def test_symbols_of_public_headers_are_reported_for_manual_removal(tmp_path: Path) -> None:
+def test_symbols_of_public_headers_carry_the_public_api_risk(tmp_path: Path) -> None:
     ws = workspace(tmp_path, FILES, {"public_api": ["regs.h"]})
 
     finding = only(run_analysis(ws, Unit((beta(ws),))))
 
     assert finding.risks == (RiskTag(RiskKind.PUBLIC_API),)
-    assert (finding.fixability, finding.manual_reasons) == (Fixability.MANUAL, ("public-api",))
 
 
-def test_volatile_symbols_are_reported_for_manual_removal(ws: Workspace) -> None:
+def test_volatile_symbols_carry_the_volatile_risk(ws: Workspace) -> None:
     ready = counter(ws, attributes=(SymbolAttribute.VOLATILE,))
     write = ref(ready, AccessKind.WRITE, ws.span("main.c", "counter ="))
 
@@ -392,11 +385,6 @@ def test_members_of_layout_sensitive_records_carry_every_reason_in_order(ws: Wor
         RiskTag(RiskKind.LAYOUT_SENSITIVE, LayoutReason.OFFSETOF),
         RiskTag(RiskKind.LAYOUT_SENSITIVE, LayoutReason.UNION),
     )
-    assert finding.manual_reasons == (
-        "layout-sensitive(pointer-cast)",
-        "layout-sensitive(offsetof)",
-        "layout-sensitive(union)",
-    )
 
 
 @pytest.mark.parametrize(
@@ -407,7 +395,7 @@ def test_members_of_layout_sensitive_records_carry_every_reason_in_order(ws: Wor
         (False, False, ()),
     ],
 )
-def test_positional_initializers_that_cannot_be_edited_need_manual_removal(
+def test_positional_initializers_that_cannot_be_edited_are_risks(
     ws: Workspace, brace_elided: bool, from_macro: bool, risks: tuple[RiskTag, ...]
 ) -> None:
     element = ws.span("main.c", "2")
@@ -487,9 +475,7 @@ def test_a_degraded_analysis_makes_every_finding_uncertain(ws: Workspace) -> Non
         UnitProblem("app", "Debug", ws.path("other.c"), (error(),)),
         failed,
     )
-    assert {(item.uncertainty, item.fixability) for item in result.findings} == {
-        ((Uncertainty.DEGRADED,), Fixability.MANUAL)
-    }
+    assert {item.uncertainty for item in result.findings} == {(Uncertainty.DEGRADED,)}
 
 
 def test_a_would_be_finding_whose_declaration_is_invalid_is_not_evaluated(
@@ -641,10 +627,9 @@ def test_a_symbol_declared_by_a_macro_is_uncertain(ws: Workspace) -> None:
 
     finding = only(run_analysis(ws, Unit((generated,))))
 
-    assert (finding.confidence, finding.uncertainty, finding.manual_reasons) == (
+    assert (finding.confidence, finding.uncertainty) == (
         Confidence.UNCERTAIN,
         (Uncertainty.MACRO_GENERATED,),
-        ("macro-generated",),
     )
 
 

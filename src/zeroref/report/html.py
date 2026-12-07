@@ -15,7 +15,7 @@ from zeroref import __version__
 from zeroref.encoding import decode_for_display
 from zeroref.files import read_source
 from zeroref.i18n import MessageKey, translate
-from zeroref.model import Confidence, Finding, Fixability, Language, SourceSpan
+from zeroref.model import Confidence, Finding, Language, SourceSpan
 from zeroref.report import (
     PathFormatter,
     Report,
@@ -38,7 +38,6 @@ _CONFIDENCE_LABELS = {
     Confidence.CERTAIN: MessageKey.CERTAIN,
     Confidence.UNCERTAIN: MessageKey.UNCERTAIN,
 }
-_FIXABILITY_LABELS = {Fixability.AUTO: MessageKey.AUTOMATIC, Fixability.MANUAL: MessageKey.MANUAL}
 
 
 class SourceReader:
@@ -79,8 +78,7 @@ class _FindingView:
     message: str
     confidence: str
     confidence_label: str
-    fixability_label: str
-    reasons: tuple[str, ...]
+    uncertainty: tuple[str, ...]
     risks: tuple[str, ...]
     snippet: tuple[_SourceLine, ...]
     writes: tuple[_Write, ...]
@@ -132,8 +130,7 @@ def _view(
         message=finding_message(finding, lang),
         confidence=finding.confidence.value,
         confidence_label=translate(_CONFIDENCE_LABELS[finding.confidence], lang),
-        fixability_label=translate(_FIXABILITY_LABELS[finding.fixability], lang),
-        reasons=finding.manual_reasons,
+        uncertainty=tuple(str(reason) for reason in finding.uncertainty),
         risks=tuple(str(risk) for risk in finding.risks),
         snippet=_snippet(sources.lines(start.path), start.line),
         writes=tuple(_write(span, paths, sources) for span in finding.related),
