@@ -30,6 +30,9 @@ from zeroref.model import (
     SymbolDecl,
     SymbolKind,
     TranslationUnitFacts,
+    UnionBranch,
+    WholeObjectUse,
+    WholeRead,
 )
 from zeroref.text_scan import scan_text_mentions
 
@@ -96,6 +99,7 @@ def decl(
     record_id: str | None = None,
     attributes: Iterable[SymbolAttribute] = (),
     type_record_id: str | None = None,
+    union_branches: tuple[UnionBranch, ...] = (),
 ) -> SymbolDecl:
     return SymbolDecl(
         symbol_id=symbol_id or f"c:@{qualified_name}",
@@ -108,6 +112,7 @@ def decl(
         record_id=record_id,
         attributes=frozenset(attributes),
         type_record_id=type_record_id,
+        union_branches=union_branches,
     )
 
 
@@ -121,6 +126,7 @@ def member(
     *,
     attributes: Iterable[SymbolAttribute] = (),
     type_record_id: str | None = None,
+    union_branches: tuple[UnionBranch, ...] = (),
 ) -> SymbolDecl:
     """A member of the struct ``record`` whose name is the text at ``span``."""
     name = _text_of(span)
@@ -132,6 +138,7 @@ def member(
         record_id=record_id(record),
         attributes=attributes,
         type_record_id=type_record_id,
+        union_branches=union_branches,
     )
 
 
@@ -149,6 +156,10 @@ def ref(
 
 def signal(record: str, reason: LayoutReason, span: SourceSpan) -> LayoutSignal:
     return LayoutSignal(record_id(record), reason, span)
+
+
+def whole_read(record: str, span: SourceSpan) -> WholeRead:
+    return WholeRead(record_id(record), span)
 
 
 def positional(
@@ -177,6 +188,8 @@ class Unit:
     inactive_ranges: tuple[SourceSpan, ...] = ()
     diagnostics: tuple[ParseDiagnostic, ...] = ()
     lost_mentions: tuple[LostMention, ...] = ()
+    whole_reads: tuple[WholeRead, ...] = ()
+    whole_object_uses: tuple[WholeObjectUse, ...] = ()
     configuration: str = CONFIGURATIONS[0]
     main_file: str = "main.c"
 
@@ -192,6 +205,8 @@ class Unit:
             inactive_ranges=self.inactive_ranges,
             diagnostics=self.diagnostics,
             lost_mentions=self.lost_mentions,
+            whole_reads=self.whole_reads,
+            whole_object_uses=self.whole_object_uses,
         )
 
 

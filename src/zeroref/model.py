@@ -123,10 +123,6 @@ class Uncertainty(StrEnum):
     INACTIVE_MENTION = "inactive-mention"
     DEGRADED = "degraded"
     MACRO_GENERATED = "macro-generated"
-    # The record goes whole where its member reads cannot be seen.
-    WHOLE_OBJECT_USE = "whole-object-use"
-    # Another member of a union shares the storage written and is read.
-    READ_THROUGH_UNION = "read-through-union"
 
 
 class UnevaluatedReason(StrEnum):
@@ -165,6 +161,18 @@ class SourceSpan:
 
 
 @dataclass(frozen=True, slots=True)
+class UnionBranch:
+    """The alternative of a union that holds a member.
+
+    An alternative is a member of the union, or an anonymous record in it,
+    whose members then share that alternative.
+    """
+
+    union_id: str
+    branch_id: str
+
+
+@dataclass(frozen=True, slots=True)
 class SymbolDecl:
     # The clang USR. Location-based USRs (nested anonymous records) also carry
     # the declaring file, so equal names in different headers stay apart.
@@ -181,6 +189,9 @@ class SymbolDecl:
     attributes: frozenset[SymbolAttribute]
     # The struct or union that an object or typedef is, or is an array of.
     type_record_id: str | None = None
+    # For a member, every union whose storage it shares, outermost first: the
+    # union it is declared in and those around the anonymous records holding it.
+    union_branches: tuple[UnionBranch, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -196,6 +207,14 @@ class Reference:
 class LayoutSignal:
     record_id: str
     reason: LayoutReason
+    span: SourceSpan
+
+
+@dataclass(frozen=True, slots=True)
+class WholeRead:
+    """A struct or union read as a value, which reads every member it holds."""
+
+    record_id: str
     span: SourceSpan
 
 
@@ -250,6 +269,7 @@ class TranslationUnitFacts:
     inactive_ranges: tuple[SourceSpan, ...]
     diagnostics: tuple[ParseDiagnostic, ...]
     whole_object_uses: tuple[WholeObjectUse, ...] = ()
+    whole_reads: tuple[WholeRead, ...] = ()
     lost_mentions: tuple[LostMention, ...] = ()
 
 

@@ -1,7 +1,7 @@
-"""Members of a record that leaves the analyzed code whole are reported as uncertain.
+"""Members of a record read whole, where ZeroRef sees it or not, are not reported.
 
-A record whose address or value goes where ZeroRef cannot see may have its
-members read there, so their findings need a manual check.
+A copy of a record reads every member it holds, and a record whose address
+goes where ZeroRef cannot see may have any member read there.
 """
 
 from pathlib import Path
@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from tests.integration.test_pipeline import workspace
-from zeroref.model import Confidence, Fixability, RuleId, Uncertainty
+from zeroref.model import Confidence, Fixability, RuleId
 from zeroref.pipeline import run_analysis
 
 HEADER = """\
@@ -40,21 +40,9 @@ def outcome(tmp_path: Path, body: str) -> dict[str, tuple[RuleId, Confidence, Fi
     }
 
 
-def uncertainties(tmp_path: Path, body: str) -> set[Uncertainty]:
-    files = {"types.h": HEADER, "main.c": f'#include "types.h"\n{body}'}
-    run = run_analysis(workspace(tmp_path, files), workers=1)
-    return {
-        reason
-        for finding in run.result.findings
-        if finding.symbol.qualified_name == "P::x"
-        for reason in finding.uncertainty
-    }
-
-
-HIDDEN = (Confidence.UNCERTAIN, Fixability.MANUAL)
 SEEN = (Confidence.CERTAIN, Fixability.AUTO)
 
-HIDDEN_READS = {
+READ_WHOLE = {
     "address to a function without a body": (
         "P g;\nint main(void) { g.x = 1; hal_send(&g); return 0; }\n"
     ),
@@ -105,10 +93,6 @@ HIDDEN_READS = {
     "named by inline assembly text": (
         'P g;\nint main(void) { g.x = 1; __asm(" MOVL XAR4,#_g"); return 0; }\n'
     ),
-    "variadic definition behind a declaration without a prototype": (
-        "P g;\nvoid trace();\nvoid trace(int level, ...) { (void)level; }\n"
-        "int main(void) { g.x = 1; trace(1, &g); return 0; }\n"
-    ),
     "destination of a project function named like a library one": (
         "P g; uint16_t in[4];\n"
         "void *memcpy(void *d, const void *s, size_t n) { (void)s; (void)n; return d; }\n"
@@ -130,26 +114,48 @@ HIDDEN_READS = {
         "P g;\nstatic P *current(void) { return &g; }\n"
         "int main(void) { g.x = 1; hal_send(current()); return 0; }\n"
     ),
+    "value to a function with a body": (
+        "P g;\nstatic void take(P p) { (void)p; }\nint main(void) { g.x = 1; take(g); return 0; }\n"
+    ),
+    "copy into another object": "P a, b;\nint main(void) { a.x = 1; b = a; return b.y; }\n",
+    "returned": (
+        "P g;\nstatic P last(void) { return g; }\nint main(void) { g.x = 1; last(); return 0; }\n"
+    ),
+    "initializer of another object": (
+        "P g;\nint main(void) { g.x = 1; P copy = g; return copy.y; }\n"
+    ),
+    "member held by value and copied": (
+        "Outer o;\nint main(void) { o.inner.x = 1; P copy = o.inner; return copy.y; }\n"
+    ),
+    "record copied through a pointer": (
+        "P g; P *current = &g;\nint main(void) { g.x = 1; P copy = *current; return copy.y; }\n"
+    ),
+    "record held in a copied record": (
+        "Outer a, b;\nint main(void) { a.inner.x = 1; b = a; return b.z; }\n"
+    ),
+    "record held in a record named by inline assembly text": (
+        'Outer o;\nint main(void) { o.inner.x = 1; __asm(" MOVL XAR4,#_o"); return o.z; }\n'
+    ),
+    "record copied from a queue": (
+        "P queue[4]; P *head = queue;\n"
+        "int main(void) { queue[0].x = 1; P next = *head++; return next.y; }\n"
+    ),
 }
 
 
-@pytest.mark.parametrize("body", HIDDEN_READS.values(), ids=HIDDEN_READS.keys())
-def test_member_of_a_record_read_out_of_sight_is_uncertain(tmp_path: Path, body: str) -> None:
-    assert outcome(tmp_path, body)["P::x"] == (RuleId.WRITE_ONLY_MEMBER, *HIDDEN)
+@pytest.mark.parametrize("body", READ_WHOLE.values(), ids=READ_WHOLE.keys())
+def test_member_of_a_record_read_whole_is_not_reported(tmp_path: Path, body: str) -> None:
+    assert "P::x" not in outcome(tmp_path, body)
 
 
 SEEN_USES = {
     "address to a function with a body": (
         "P g;\nstatic void fill(P *p) { p->x = 1; }\nint main(void) { fill(&g); return 0; }\n"
     ),
-    "value to a function with a body": (
-        "P g;\nstatic void take(P p) { (void)p; }\nint main(void) { g.x = 1; take(g); return 0; }\n"
-    ),
     "function with a body declared without a prototype": (
         "P g;\nvoid fill();\nvoid fill(P *p) { p->y = 0; }\n"
         "int main(void) { g.x = 1; fill(&g); return g.y; }\n"
     ),
-    "copy into another object": ("P a, b;\nint main(void) { a.x = 1; b = a; return b.y; }\n"),
     "destination of a memory set": (
         "P g;\nint main(void) { memset(&g, 0, sizeof g); g.x = 1; return 0; }\n"
     ),
@@ -166,6 +172,11 @@ SEEN_USES = {
         "P g;\nstatic int valid(const P *p) { return p != 0; }\n"
         "int main(void) { g.x = 1; return valid(&g); }\n"
     ),
+    "record a copied record points to": (
+        "P g; Context a, b;\n"
+        "int main(void) { g.x = 1; a.current = &g; b = a; return b.current != 0; }\n"
+    ),
+    "another member read": "P g;\nint main(void) { g.x = 1; return g.y; }\n",
 }
 
 
@@ -174,16 +185,18 @@ def test_member_of_a_record_used_in_sight_stays_certain(tmp_path: Path, body: st
     assert outcome(tmp_path, body)["P::x"] == (RuleId.WRITE_ONLY_MEMBER, *SEEN)
 
 
-def test_unused_member_of_a_record_that_leaves_is_uncertain(tmp_path: Path) -> None:
-    body = "P g;\nint main(void) { g.x = 1; hal_send(&g); return 0; }\n"
-
-    assert outcome(tmp_path, body)["P::y"] == (RuleId.UNUSED_MEMBER, *HIDDEN)
-
-
-def test_the_reason_is_named(tmp_path: Path) -> None:
-    body = "P g;\nint main(void) { g.x = 1; hal_send(&g); return 0; }\n"
-
-    assert uncertainties(tmp_path, body) == {Uncertainty.WHOLE_OBJECT_USE}
+@pytest.mark.parametrize(
+    "body",
+    [
+        "P g;\nint main(void) { g.x = 1; hal_send(&g); return 0; }\n",
+        "P a, b;\nint main(void) { a.x = 1; b = a; return b.x; }\n",
+    ],
+    ids=["handed out of sight", "copied"],
+)
+def test_member_never_named_in_a_record_read_whole_is_not_reported(
+    tmp_path: Path, body: str
+) -> None:
+    assert "P::y" not in outcome(tmp_path, body)
 
 
 def test_record_only_named_in_sizeof_stays_certain(tmp_path: Path) -> None:

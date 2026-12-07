@@ -22,7 +22,7 @@ from clang.cindex import (
 
 from zeroref.c_text import directive_ranges
 from zeroref.discovery import CompileJob
-from zeroref.frontend.access import Frame, classify, is_array, kind_of
+from zeroref.frontend.access import Frame, classify, is_array, kind_of, value_read
 from zeroref.frontend.clang_capi import capi
 from zeroref.frontend.initializers import member_inits
 from zeroref.frontend.layout import (
@@ -55,7 +55,9 @@ from zeroref.model import (
     SymbolDecl,
     SymbolKind,
     TranslationUnitFacts,
+    UnionBranch,
     WholeObjectUse,
+    WholeRead,
 )
 
 _RECORDS = (CursorKind.STRUCT_DECL, CursorKind.UNION_DECL, CursorKind.ENUM_DECL)
@@ -71,6 +73,10 @@ _OBJECTS = frozenset(
     }
 )
 _DECLARATORS = frozenset({CursorKind.FIELD_DECL, CursorKind.VAR_DECL})
+# Accesses whose value, or a pointer made from it, may lead to a record read whole.
+_VALUE_ACCESSES = frozenset(
+    {AccessKind.READ, AccessKind.READ_WRITE, AccessKind.ADDRESS, AccessKind.CALL}
+)
 # Cursors whose spelling is the name written at their location. Inside a macro
 # expansion their location is where the macro is used.
 _NAMING_KINDS = frozenset(
@@ -125,6 +131,11 @@ class _Node(Frame):
     scope: str | None = None  # qualified name of a record or function
     owner_id: str | None = None  # of the record that members of a record are accessed through
     in_union: bool = False  # a record whose members share the storage of a union
+    # Tells records apart in union branches: clang gives sibling anonymous
+    # records in one record the same USR, so theirs adds where they are.
+    storage_id: str | None = None
+    # Of an anonymous member record: the unions around it and the alternative holding it.
+    union_branches: tuple[UnionBranch, ...] = ()
     packed: bool = False
     is_definition: bool = False
     children: list[Cursor] = field(default_factory=list)
@@ -207,6 +218,7 @@ class _Extractor:
         self._positional_inits: dict[tuple[str, str, int, int], _PendingPositionalInit] = {}
         self._layout_signals: dict[tuple[str, LayoutReason, str, int], LayoutSignal] = {}
         self._whole_object_uses: dict[tuple[str, str | None, str, int], WholeObjectUse] = {}
+        self._whole_reads: dict[tuple[str, str, int], WholeRead] = {}
         # Records of the file-scope variables, by name, for placement pragmas.
         self._placeable: dict[str, list[Cursor]] = {}
         self._macro_extents: dict[str, list[tuple[int, int]]] = {}
@@ -256,6 +268,7 @@ class _Extractor:
             inactive_ranges=inactive_ranges,
             diagnostics=self._diagnostics(),
             whole_object_uses=tuple(self._whole_object_uses.values()),
+            whole_reads=tuple(self._whole_reads.values()),
             lost_mentions=self._lost_mentions(inactive_ranges) if self._has_errors else (),
         )
 
@@ -293,6 +306,10 @@ class _Extractor:
         if visit in self._visited_records:
             return False
         self._visited_records.add(visit)
+        node.storage_id = node.symbol_id
+        if cursor.is_anonymous():
+            start = self._span(cursor).start
+            node.storage_id = f"{node.symbol_id}{_FILE_MARK}{start.path}:{start.offset}"
         self._place_record(node, path[-2])
         node.packed = any(kind_of(child) == CursorKind.PACKED_ATTR for child in node.children)
         if _TAG_USR.search(node.symbol_id) and not cursor.is_anonymous():
@@ -316,6 +333,7 @@ class _Extractor:
             # the enclosing record, which also holds their storage.
             node.owner_id = parent.owner_id
             node.in_union = parent.kind == CursorKind.UNION_DECL or parent.in_union
+            node.union_branches = _in_branch(parent, node.storage_id)
 
     def _field(self, node: _Node, path: list[_Node]) -> bool:
         record = path[-2]
@@ -326,7 +344,7 @@ class _Extractor:
             attributes.add(SymbolAttribute.UNION_MEMBER)
         if record.packed:
             attributes.add(SymbolAttribute.PACKED)
-        self._add_object(node.cursor, SymbolKind.MEMBER, record.scope, attributes, record.owner_id)
+        self._add_object(node.cursor, SymbolKind.MEMBER, record.scope, attributes, record)
         return True
 
     def _variable(self, node: _Node, path: list[_Node]) -> bool:
@@ -414,7 +432,8 @@ class _Extractor:
         return False
 
     def _expression_reference(self, node: _Node, path: list[_Node]) -> bool:
-        self._reference(node.cursor, path)
+        if self._reference(node.cursor, path) in _VALUE_ACCESSES:
+            self._add_whole_read(path)
         return True
 
     def _initializer_list(self, node: _Node, path: list[_Node]) -> bool:
@@ -526,13 +545,13 @@ class _Extractor:
         kind: SymbolKind,
         scope: str | None,
         attributes: set[SymbolAttribute],
-        record_id: str | None = None,
+        record: _Node | None = None,
     ) -> None:
         if _is_volatile(cursor):
             attributes.add(SymbolAttribute.VOLATILE)
         if self._has_errors and capi().is_invalid_declaration(cursor):
             attributes.add(SymbolAttribute.INVALID)
-        self._add_symbol(cursor, kind, scope, frozenset(attributes), record_id)
+        self._add_symbol(cursor, kind, scope, frozenset(attributes), record)
 
     def _add_symbol(
         self,
@@ -540,8 +559,9 @@ class _Extractor:
         kind: SymbolKind,
         scope: str | None,
         attributes: frozenset[SymbolAttribute] = frozenset(),
-        record_id: str | None = None,
+        record: _Node | None = None,
     ) -> None:
+        """Add a symbol; ``record`` is the record node of a member."""
         span = self._span(cursor)
         symbol_id = self._symbol_id(cursor)
         name = str(cursor.spelling)
@@ -556,9 +576,10 @@ class _Extractor:
                 span=span,
                 extent=self._extent(cursor, span),
                 is_definition=is_definition,
-                record_id=record_id,
+                record_id=record.owner_id if record is not None else None,
                 attributes=attributes,
                 type_record_id=self._type_record_id(cursor, kind),
+                union_branches=_in_branch(record, symbol_id) if record is not None else (),
             ),
         )
 
@@ -574,17 +595,33 @@ class _Extractor:
 
     def _reference(
         self, cursor: Cursor, path: list[_Node], access: AccessKind | None = None
-    ) -> None:
-        """Add a reference; its access is classified from ``path`` unless given."""
+    ) -> AccessKind | None:
+        """Add a reference and return its access, classified from ``path`` unless given."""
         referenced = cursor.referenced
         if referenced is None or not self._in_project(referenced):
-            return
+            return None
         if access is None:
             names_function = kind_of(referenced) == CursorKind.FUNCTION_DECL
             access = classify(path, names_function=names_function)
         self._add_reference(
             self._symbol_id(referenced), access, self._span(cursor), _function_id(path)
         )
+        return access
+
+    def _add_whole_read(self, path: list[_Node]) -> None:
+        """Add a whole read if the value read at the end of ``path`` is a struct or union."""
+        expression = value_read(path)
+        if expression is None:
+            return
+        value_type = expression.type.get_canonical()
+        # An array read as a value is only its address.
+        record = record_of(value_type) if value_type.kind == TypeKind.RECORD else None
+        if record is None or not self._in_project(record):
+            return
+        record_id = self._symbol_id(record)
+        span = self._span(expression)
+        key = (record_id, span.start.path, span.start.offset)
+        self._whole_reads.setdefault(key, WholeRead(record_id, span))
 
     def _add_reference(
         self,
@@ -831,6 +868,13 @@ def _span_at(path: str, source: bytes, start: int, end: int) -> SourceSpan:
     line_start = source.rfind(b"\n", 0, start) + 1
     line = source.count(b"\n", 0, start) + 1
     return SourceSpan(SourcePos(path, start, line, start - line_start + 1), end)
+
+
+def _in_branch(record: _Node, member_id: str | None) -> tuple[UnionBranch, ...]:
+    """The union branches of a member of ``record``: those of the record, and its own if a union."""
+    if record.kind != CursorKind.UNION_DECL or record.storage_id is None or member_id is None:
+        return record.union_branches
+    return (*record.union_branches, UnionBranch(record.storage_id, member_id))
 
 
 def _skip(node: _Node, path: list[_Node]) -> bool:

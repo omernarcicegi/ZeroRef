@@ -67,7 +67,7 @@ class _MergedFacts:
     references: Mapping[str, tuple[Reference, ...]]
     positional_inits: Mapping[str, tuple[PositionalInit, ...]]
     layout_reasons: Mapping[str, frozenset[LayoutReason]]
-    read_out_of_sight: frozenset[str]
+    read_whole: frozenset[str]
     storage_sharers: Mapping[str, frozenset[str]]
     mentions: MentionIndex
     problems: tuple[UnitProblem, ...]
@@ -86,7 +86,7 @@ class SymbolIndex:
         self._references = facts.references
         self._positional_inits = facts.positional_inits
         self._layout_reasons = facts.layout_reasons
-        self._read_out_of_sight = facts.read_out_of_sight
+        self._read_whole = facts.read_whole
         self._storage_sharers = facts.storage_sharers
         self._mentions = facts.mentions
         self._problems = facts.problems
@@ -113,9 +113,13 @@ class SymbolIndex:
         """Why removing a member of the record could break code that relies on its layout."""
         return self._layout_reasons.get(record_id, frozenset())
 
-    def is_read_out_of_sight(self, record_id: str) -> bool:
-        """True if the record goes whole where reads of its members cannot be seen."""
-        return record_id in self._read_out_of_sight
+    def is_read_whole(self, record_id: str) -> bool:
+        """True if code reads every member of the record without naming them.
+
+        It does where the record, or one holding it by value, is read as a
+        value, and where the record goes whole out of sight of the analysis.
+        """
+        return record_id in self._read_whole
 
     def storage_shared_with(self, member_id: str) -> frozenset[str]:
         """Members of the other alternatives of every union that holds the member."""
@@ -169,6 +173,7 @@ class IndexBuilder:
         self._signals: dict[str, set[LayoutReason]] = {}
         # The functions each record is handed to; None for no analyzed body.
         self._handed_to: dict[str, set[str | None]] = {}
+        self._read_by_value: set[str] = set()
         self._inactive: dict[str, set[SourceSpan]] = {}
         self._problems: list[UnitProblem] = []
         self._lost: dict[str, dict[tuple[str, int, bool], LostMention]] = {}
@@ -184,6 +189,7 @@ class IndexBuilder:
             self._signals.setdefault(signal.record_id, set()).add(signal.reason)
         for use in facts.whole_object_uses:
             self._handed_to.setdefault(use.record_id, set()).add(use.callee_id)
+        self._read_by_value.update(read.record_id for read in facts.whole_reads)
         for span in facts.inactive_ranges:
             self._inactive.setdefault(span.start.path, set()).add(span)
         for mention in facts.lost_mentions:
@@ -223,7 +229,8 @@ class IndexBuilder:
                 for member_id, found in self._positional_inits.items()
             },
             layout_reasons=layout_reasons,
-            read_out_of_sight=self._read_out_of_sight(declarations, layout_reasons),
+            read_whole=_with_held_records(declarations, self._read_by_value)
+            | self._read_out_of_sight(declarations, layout_reasons),
             storage_sharers=_storage_sharers(declarations),
             mentions=mentions,
             lost_mentions={
@@ -364,19 +371,36 @@ class _LayoutReasons:
                         changed = True
 
 
+def _with_held_records(
+    declarations: Mapping[str, tuple[SymbolDecl, ...]], record_ids: Iterable[str]
+) -> frozenset[str]:
+    """The records and every record they hold by value, in members or arrays."""
+    held: dict[str, set[str]] = {}
+    for found in declarations.values():
+        symbol = _representative(found)
+        if symbol.kind is SymbolKind.MEMBER and symbol.record_id and symbol.type_record_id:
+            held.setdefault(symbol.record_id, set()).add(symbol.type_record_id)
+    reached: set[str] = set()
+    pending = list(record_ids)
+    while pending:
+        record_id = pending.pop()
+        if record_id not in reached:
+            reached.add(record_id)
+            pending.extend(held.get(record_id, ()))
+    return frozenset(reached)
+
+
 def _storage_sharers(
     declarations: Mapping[str, tuple[SymbolDecl, ...]],
 ) -> dict[str, frozenset[str]]:
-    """For each member inside a union, the members of the other alternatives.
+    """For each member that shares storage through a union, the members of the other alternatives.
 
-    A member marked as a union member shares the storage of its record with
-    the other such members: the record is the union itself, or it holds the
-    union as an anonymous member. Members of an anonymous struct inside the
-    union count as alternatives of their own, since which of them share that
-    struct is not known here; that only makes more findings uncertain.
+    The alternatives of a union are its members, except that the members of an
+    anonymous record in it make up one alternative together. A member inside
+    nested anonymous records shares storage through every union around it.
 
-    Members are tracked per record type, like their reads, so the sharers of
-    a struct held in a union hold wherever that struct is used.
+    Members are tracked per record type, like their reads, so a struct held in
+    a union by value shares its storage wherever that struct is used.
     """
     members: dict[str, list[SymbolDecl]] = {}
     for found in declarations.values():
@@ -399,18 +423,19 @@ def _storage_sharers(
                 pending.append(inner.type_record_id)
         return found
 
-    sharers: dict[str, set[str]] = {}
+    branches: dict[str, dict[str, set[str]]] = {}
     for record_members in members.values():
-        alternatives = [
-            under(item)
-            for item in record_members
-            if SymbolAttribute.UNION_MEMBER in item.attributes
-        ]
-        for position, alternative in enumerate(alternatives):
+        for item in record_members:
+            for branch in item.union_branches:
+                held = branches.setdefault(branch.union_id, {})
+                held.setdefault(branch.branch_id, set()).update(under(item))
+    sharers: dict[str, set[str]] = {}
+    for union_branches in branches.values():
+        for branch_id, member_ids in union_branches.items():
             others = set().union(
-                *(other for index, other in enumerate(alternatives) if index != position)
+                *(ids for other_id, ids in union_branches.items() if other_id != branch_id)
             )
-            for member_id in alternative:
+            for member_id in member_ids:
                 sharers.setdefault(member_id, set()).update(others)
     return {member_id: frozenset(found) for member_id, found in sharers.items()}
 

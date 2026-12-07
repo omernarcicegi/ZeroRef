@@ -1,8 +1,8 @@
-"""A union member whose storage is read through another member is not surely write-only.
+"""A union member whose storage is read through another alternative is not reported.
 
 Writing ``flags.bit.a`` and reading ``flags.all`` reads the bit just written,
-so its finding needs a manual check. Members in the same alternative of the
-union do not share storage and stay certain.
+and reading ``flags.all`` reads ``flags.bit.b`` too, though no code names it.
+Members in the same alternative of the union do not share storage.
 """
 
 from pathlib import Path
@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from tests.integration.test_pipeline import workspace
-from zeroref.model import Confidence, Fixability, RuleId, Uncertainty
+from zeroref.model import Confidence, Fixability, RuleId
 from zeroref.pipeline import run_analysis
 
 HEADER = """\
@@ -29,6 +29,11 @@ typedef struct { uint16_t id; Flags flags; } Device;
 typedef struct { uint16_t tag; union { uint16_t i; uint16_t f; }; } Tagged;
 typedef union { uint32_t all; struct { uint16_t lo; uint16_t hi; }; } Halves;
 typedef union { struct { uint16_t x0; uint16_t x1; }; struct { uint32_t y; }; } Views;
+typedef struct { union { uint16_t a0; uint16_t a1; }; union { uint16_t b0; uint16_t b1; }; } Pair;
+typedef union {
+    struct { union { uint16_t n0; uint16_t n1; }; uint16_t n2; };
+    uint32_t n3;
+} Nested;
 """
 
 FindingOutcome = tuple[RuleId, Confidence, Fixability]
@@ -87,6 +92,10 @@ READ_THROUGH_ANOTHER_MEMBER = {
         "Tagged::f",
         "Tagged t;\nint main(void) { t.f = 1; return t.i; }\n",
     ),
+    "another member named by inline assembly text": (
+        "Flags::bit::a",
+        'Flags f;\nint main(void) { f.bit.a = 1; __asm(" MOV AL,@all"); return 0; }\n',
+    ),
     "an anonymous struct in the union": (
         "Halves::lo",
         "Halves h;\nint main(void) { h.lo = 1; return (int)h.all; }\n",
@@ -94,6 +103,14 @@ READ_THROUGH_ANOTHER_MEMBER = {
     "a union of anonymous structs only": (
         "Views::x0",
         "Views v;\nint main(void) { v.x0 = 1; return (int)v.y; }\n",
+    ),
+    "the outer union around nested anonymous records": (
+        "Nested::n0",
+        "Nested n;\nint main(void) { n.n0 = 1; return (int)n.n3; }\n",
+    ),
+    "the inner union of nested anonymous records": (
+        "Nested::n0",
+        "Nested n;\nint main(void) { n.n0 = 1; return n.n1; }\n",
     ),
 }
 
@@ -103,14 +120,10 @@ READ_THROUGH_ANOTHER_MEMBER = {
     READ_THROUGH_ANOTHER_MEMBER.values(),
     ids=READ_THROUGH_ANOTHER_MEMBER.keys(),
 )
-def test_member_read_through_another_member_is_uncertain(
+def test_member_read_through_another_member_is_not_reported(
     tmp_path: Path, member: str, body: str
 ) -> None:
-    assert outcome(tmp_path, body)[member] == (
-        RuleId.WRITE_ONLY_MEMBER,
-        Confidence.UNCERTAIN,
-        Fixability.MANUAL,
-    )
+    assert member not in outcome(tmp_path, body)
 
 
 NOT_READ_THROUGH_ANOTHER_MEMBER = {
@@ -135,6 +148,18 @@ NOT_READ_THROUGH_ANOTHER_MEMBER = {
         "Tagged::tag",
         "Tagged t;\nint main(void) { t.tag = 1; return t.i; }\n",
     ),
+    "another member of the same anonymous struct in the union": (
+        "Halves::lo",
+        "Halves h;\nint main(void) { h.lo = 1; return h.hi; }\n",
+    ),
+    "a member of another anonymous union in the struct": (
+        "Pair::a0",
+        "Pair p;\nint main(void) { p.a0 = 1; return p.b0; }\n",
+    ),
+    "a member beside the inner union in nested anonymous records": (
+        "Nested::n0",
+        "Nested n;\nint main(void) { n.n0 = 1; return n.n2; }\n",
+    ),
 }
 
 
@@ -151,32 +176,13 @@ def test_member_not_read_through_another_member_stays_certain(
     assert (rule, confidence) == (RuleId.WRITE_ONLY_MEMBER, Confidence.CERTAIN)
 
 
-def test_members_of_an_anonymous_struct_in_a_union_count_as_overlapping(tmp_path: Path) -> None:
-    # Which members share the anonymous struct is not known, so each counts as
-    # an alternative of its own: an extra manual check, never a hidden read.
-    body = "Halves h;\nint main(void) { h.lo = 1; return h.hi; }\n"
-
-    assert outcome(tmp_path, body)["Halves::lo"][1] is Confidence.UNCERTAIN
-
-
-def test_unused_member_stays_certain_when_another_member_is_read(tmp_path: Path) -> None:
-    # No code names it, which stays true; its layout risk already needs a manual check.
+def test_unused_member_is_not_reported_when_another_alternative_is_read(tmp_path: Path) -> None:
     body = "Flags f;\nint main(void) { f.bit.a = 1; return f.all; }\n"
 
-    assert outcome(tmp_path, body)["Flags::bit::b"] == (
-        RuleId.UNUSED_MEMBER,
-        Confidence.CERTAIN,
-        Fixability.MANUAL,
-    )
+    assert "Flags::bit::b" not in outcome(tmp_path, body)
 
 
-def test_the_reason_is_named(tmp_path: Path) -> None:
-    files = {
-        "types.h": HEADER,
-        "main.c": '#include "types.h"\nFlags f;\nint main(void) { f.bit.a = 1; return f.all; }\n',
-    }
+def test_unused_member_is_reported_when_only_its_own_alternative_is_read(tmp_path: Path) -> None:
+    body = "Flags f;\nint main(void) { f.all = 1; f.bit.a = 1; return f.bit.a; }\n"
 
-    run = run_analysis(workspace(tmp_path, files), workers=1)
-
-    [finding] = [item for item in run.result.findings if item.symbol.name == "a"]
-    assert finding.uncertainty == (Uncertainty.READ_THROUGH_UNION,)
+    assert outcome(tmp_path, body)["Flags::bit::b"][0] is RuleId.UNUSED_MEMBER

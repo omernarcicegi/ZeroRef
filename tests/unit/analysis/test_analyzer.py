@@ -14,6 +14,7 @@ from tests.builders import (
     ref,
     run_analysis,
     signal,
+    whole_read,
     workspace,
 )
 from zeroref.analysis.analyzer import AnalysisResult
@@ -34,6 +35,7 @@ from zeroref.model import (
     Uncertainty,
     Unevaluated,
     UnevaluatedReason,
+    UnionBranch,
 )
 
 HEADER = """\
@@ -414,6 +416,48 @@ def test_positional_initializers_that_cannot_be_edited_need_manual_removal(
     finding = only(run_analysis(ws, Unit((beta(ws),), (init,), positional_inits=inits)))
 
     assert finding.risks == risks
+
+
+@pytest.mark.parametrize("written", [False, True], ids=["unused", "written"])
+def test_members_of_a_record_read_whole_are_not_reported(ws: Workspace, written: bool) -> None:
+    writes = (ref(beta(ws), AccessKind.INIT, beta_init(ws)),) if written else ()
+    read = whole_read("T", ws.span("main.c", "regs.alpha"))
+
+    result = run_analysis(ws, Unit((beta(ws),), writes, whole_reads=(read,)))
+
+    assert result.findings == ()
+
+
+def alternative(ws: Workspace, name: str) -> SymbolDecl:
+    """A member of ``T`` taken as a union, each member its own alternative."""
+    span = ws.span("regs.h", name)
+    branch = UnionBranch(record_id("T"), member(span, "T").symbol_id)
+    return member(span, "T", union_branches=(branch,))
+
+
+@pytest.mark.parametrize("written", [False, True], ids=["unused", "written"])
+def test_a_member_whose_storage_another_alternative_reads_is_not_reported(
+    ws: Workspace, written: bool
+) -> None:
+    alpha, beta_alternative = alternative(ws, "alpha"), alternative(ws, "beta")
+    alpha_read = ref(alpha, AccessKind.READ, ws.span("main.c", "alpha +"))
+    writes = (ref(beta_alternative, AccessKind.INIT, beta_init(ws)),) if written else ()
+
+    result = run_analysis(ws, Unit((alpha, beta_alternative), (alpha_read, *writes)))
+
+    assert result.findings == ()
+
+
+def test_a_member_whose_other_alternatives_are_only_written_is_reported(ws: Workspace) -> None:
+    alpha, beta_alternative = alternative(ws, "alpha"), alternative(ws, "beta")
+    alpha_write = ref(alpha, AccessKind.WRITE, ws.span("main.c", "alpha +"))
+
+    result = run_analysis(ws, Unit((alpha, beta_alternative), (alpha_write,)))
+
+    assert [(item.symbol.name, item.rule, item.confidence) for item in result.findings] == [
+        ("alpha", RuleId.WRITE_ONLY_MEMBER, Confidence.CERTAIN),
+        ("beta", RuleId.UNUSED_MEMBER, Confidence.CERTAIN),
+    ]
 
 
 def test_a_degraded_analysis_makes_every_finding_uncertain(ws: Workspace) -> None:

@@ -77,14 +77,19 @@ def test_members_of_layout_sensitive_records_need_manual_review(tmp_path: Path) 
 
     result = zeroref(workspace, "analyze")
 
-    reasons = [line.rpartition("[manual: ")[2] for line in result.stdout.splitlines()[:5]]
-    assert reasons == [
-        "layout-sensitive(volatile)]",
-        "layout-sensitive(union)]",
-        "layout-sensitive(bitfield)]",
-        "layout-sensitive(section)]",
-        "layout-sensitive(pointer-cast), whole-object-use]",
-    ]
+    reasons = {
+        line.split("'")[1]: line.rpartition("[manual: ")[2]
+        for line in result.stdout.splitlines()
+        if " warning: " in line
+    }
+    assert reasons == {
+        "spareVolatile": "layout-sensitive(volatile)]",
+        "written": "layout-sensitive(union)]",
+        "spareUnion": "layout-sensitive(union)]",
+        "spareBits": "layout-sensitive(bitfield)]",
+        "spareSection": "layout-sensitive(section)]",
+        "spareCast": "layout-sensitive(pointer-cast)]",
+    }
 
 
 def test_vendor_code_is_read_but_never_reported(tmp_path: Path) -> None:
