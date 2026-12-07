@@ -1,5 +1,7 @@
+import io
 import json
 import shutil
+import sys
 import tomllib
 from pathlib import Path
 
@@ -68,6 +70,83 @@ def test_init_needs_one_configuration_to_analyze_when_they_differ(
     assert exit_code == ExitCode.ERROR
     assert message in capsys.readouterr().err
     assert not (workspace / "zeroref.toml").exists()
+
+
+class Terminal(io.StringIO):
+    """Typed answers on standard input that is a terminal."""
+
+    def isatty(self) -> bool:
+        return True
+
+
+def analyzed_configurations(workspace: Path) -> list[str]:
+    config = load_config(workspace / "zeroref.toml")
+    return [project.analyzed_configuration.name for project in config.projects]
+
+
+def test_init_asks_on_a_terminal_which_configuration_to_analyze(
+    workspace: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(sys, "stdin", Terminal("3\nflash\n2\n"))
+
+    exit_code = main(["init", "--from-ccs", "cpu1_app"])
+
+    assert exit_code == ExitCode.OK
+    assert analyzed_configurations(workspace) == ["CPU1_FLASH"]
+    assert capsys.readouterr().err.startswith(
+        "cpu1_app: the build configurations differ. Which one should be analyzed?\n"
+        "  1) CPU1_RAM\n"
+        "  2) CPU1_FLASH\n"
+        "choice [1-2]: choice [1-2]: choice [1-2]: "
+    )
+
+
+def test_a_configuration_can_be_typed_by_its_name(
+    workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(sys, "stdin", Terminal("CPU1_RAM\n"))
+
+    main(["init", "--from-ccs", "cpu1_app"])
+
+    assert analyzed_configurations(workspace) == ["CPU1_RAM"]
+
+
+def test_a_terminal_closed_without_an_answer_chooses_nothing(
+    workspace: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(sys, "stdin", Terminal(""))
+
+    exit_code = main(["init", "--from-ccs", "cpu1_app"])
+
+    assert exit_code == ExitCode.ERROR
+    assert "cpu1_app: no build configuration was chosen" in capsys.readouterr().err
+    assert not (workspace / "zeroref.toml").exists()
+
+
+def test_the_configuration_option_answers_before_the_terminal_is_asked(
+    workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(sys, "stdin", Terminal(""))
+
+    main(["init", "--from-ccs", "cpu1_app", "--configuration", "CPU1_FLASH"])
+
+    assert analyzed_configurations(workspace) == ["CPU1_FLASH"]
+
+
+def test_a_configuration_name_that_no_project_has_is_reported(
+    workspace: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    exit_code = main(
+        [
+            *("init", "--from-ccs", "cpu1_app", "cm_app"),
+            *("--configuration", "CPU1_FLASH", "--configuration", "CM_FLASH"),
+        ]
+    )
+
+    assert exit_code == ExitCode.OK
+    assert (
+        "warning: --configuration CM_FLASH names no build configuration of the imported projects"
+    ) in capsys.readouterr().err
 
 
 def test_a_configuration_is_only_chosen_from_ccs_projects(

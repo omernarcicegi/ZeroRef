@@ -20,7 +20,7 @@ from zeroref.analysis.rules import (
     report_scope,
 )
 from zeroref.baseline import load_baseline, split_new, write_baseline
-from zeroref.config.ccs_import import ConfigurationChooser, import_ccs_projects
+from zeroref.config.ccs_import import ConfigurationChooser, ImportedProject, import_ccs_projects
 from zeroref.config.ccs_render import SOURCE_TREE_HEADER, render_config_toml
 from zeroref.config.loader import CONFIG_FILE_NAME, load_config
 from zeroref.config.products import (
@@ -125,7 +125,8 @@ def build_parser() -> argparse.ArgumentParser:
         default=[],
         metavar="NAME",
         help="with --from-ccs, the build configuration to analyze of a project whose "
-        "configurations differ; can be given once for each such project",
+        "configurations differ; can be given once for each such project. Without it, "
+        "init asks on a terminal",
     )
     init.add_argument("--force", action="store_true", help="overwrite an existing file")
     _add_analyze_parser(commands)
@@ -281,6 +282,7 @@ def init_workspace(args: argparse.Namespace) -> int:
             for path in args.ccs_paths
             for project in import_ccs_projects(path, installed, choose=choose)
         ]
+        _warn_unused_configuration_names(args.configurations, projects)
         text = render_config_toml(projects, output.parent)
     else:
         projects = [scan_source_tree(output.parent, args.core)]
@@ -318,12 +320,47 @@ def _configuration_chooser(wanted: Sequence[str]) -> ConfigurationChooser:
             )
         if named:
             return named[0]
+        if sys.stdin.isatty():
+            return _ask_configuration(project, names)
         raise ConfigError(
             f"{project}: its build configurations differ ({', '.join(names)}); "
             "choose the one to analyze with --configuration NAME"
         )
 
     return choose
+
+
+def _ask_configuration(project: str, names: tuple[str, ...]) -> str:
+    """Ask on the terminal for a configuration, by its number or its name."""
+    print(
+        f"{project}: the build configurations differ. Which one should be analyzed?",
+        file=sys.stderr,
+    )
+    for number, name in enumerate(names, start=1):
+        print(f"  {number}) {name}", file=sys.stderr)
+    while True:
+        print(f"choice [1-{len(names)}]: ", end="", file=sys.stderr, flush=True)
+        line = sys.stdin.readline()
+        if not line:
+            raise ConfigError(f"{project}: no build configuration was chosen")
+        answer = line.strip()
+        if answer in names:
+            return answer
+        if answer.isascii() and answer.isdigit() and 1 <= int(answer) <= len(names):
+            return names[int(answer) - 1]
+
+
+def _warn_unused_configuration_names(
+    wanted: Sequence[str], projects: Sequence[ImportedProject]
+) -> None:
+    known = {item.name for project in projects for item in project.configurations}
+    for name in dict.fromkeys(wanted):
+        if name not in known:
+            print(
+                f"warning: --configuration {name} names no build configuration "
+                "of the imported projects",
+                file=sys.stderr,
+            )
 
 
 def _installed_products(extra_roots: Sequence[Path]) -> tuple[InstalledProduct, ...]:
