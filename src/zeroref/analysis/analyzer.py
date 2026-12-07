@@ -74,7 +74,7 @@ def _outcome(
     index: SymbolIndex, policy: AnalysisPolicy, symbol: SymbolDecl
 ) -> Finding | Unevaluated | None:
     rules = RULES_BY_KIND.get(symbol.kind)
-    if rules is None:
+    if rules is None or not policy.report_scope.contains(symbol.span.start.path):
         return None
     declarations = index.declarations(symbol.symbol_id)
     if not _reportable(index, symbol, declarations):

@@ -6,11 +6,19 @@ import io
 import sys
 import traceback
 from collections.abc import Callable, Sequence
+from datetime import datetime
 from enum import StrEnum
 from pathlib import Path
 from typing import NoReturn
 
 from zeroref import __version__
+from zeroref.analysis.rules import (
+    INCLUDE_OPTION,
+    WHOLE_WORKSPACE,
+    ReportScope,
+    ScopePath,
+    report_scope,
+)
 from zeroref.baseline import load_baseline, split_new, write_baseline
 from zeroref.config.ccs_import import import_ccs_projects
 from zeroref.config.ccs_render import SOURCE_TREE_HEADER, render_config_toml
@@ -42,7 +50,11 @@ PROGRAM_NAME = "zeroref"
 INIT_COMMAND = "init"
 ANALYZE_COMMAND = "analyze"
 BASELINE_COMMAND = "baseline"
-DEFAULT_HTML_REPORT = "zeroref-report.html"
+DEFAULT_REPORT_FOLDER = "zeroref-reports"
+_REPORT_PREFIX = "zeroref-report_"
+_REPORT_SUFFIX = ".html"
+_REPORT_TIME = "%Y%m%d_%H%M%S"
+_FIRST_REPEAT = 2  # the number of the second report written in the same second
 DEFAULT_BASELINE = "zeroref-baseline.json"
 _UTF8 = "utf-8"
 
@@ -133,8 +145,9 @@ def _add_analyze_parser(commands: "argparse._SubParsersAction[argparse.ArgumentP
         "--output",
         type=Path,
         metavar="FILE",
-        help=f"file to write the report to (default: standard output for text, "
-        f"{DEFAULT_HTML_REPORT} for html)",
+        help=f"file to write the report to (default: standard output for text; for html, "
+        f"{DEFAULT_REPORT_FOLDER}/{_REPORT_PREFIX}YYYYMMDD_HHMMSS{_REPORT_SUFFIX} "
+        f"in local time)",
     )
     analyze.add_argument(
         "--lang",
@@ -153,6 +166,23 @@ def _add_analyze_parser(commands: "argparse._SubParsersAction[argparse.ArgumentP
         type=Path,
         metavar="FILE",
         help="known findings to leave out of the report (default: baseline of the configuration)",
+    )
+    analyze.add_argument(
+        "--include",
+        action="append",
+        default=[],
+        metavar="PATH",
+        help="report only symbols defined in this folder or file, or in paths matching this "
+        "glob; relative to the working directory, can be given more than once",
+    )
+    analyze.add_argument(
+        "--exclude",
+        action="append",
+        default=[],
+        metavar="PATH",
+        help="do not report symbols defined in this folder, file or glob. Its files are still "
+        f"read, so a use there still counts; to not read them at all, use exclude in "
+        f"{CONFIG_FILE_NAME}. Can be given more than once",
     )
 
 
@@ -284,9 +314,11 @@ def analyze_workspace(args: argparse.Namespace) -> int:
             "--fail-on new needs a baseline: pass --baseline or set baseline in "
             f"{CONFIG_FILE_NAME}; create one with 'zeroref {BASELINE_COMMAND}'"
         )
-    # The baseline is read first, so that a broken one fails before a long analysis.
+    # The baseline and the scope are read first, so that a mistake fails before a long analysis.
     baseline = load_baseline(baseline_path) if baseline_path else None
-    run = _run(config, args.jobs)
+    scope = report_scope(args.include, args.exclude, Path.cwd())
+    run = _run(config, args.jobs, scope)
+    _check_scope_paths(run.empty_scope_paths)
     findings: list[Finding] = list(run.result.findings)
     new, known = split_new(findings, baseline, config.root) if baseline else (findings, [])
     report = Report(
@@ -294,18 +326,56 @@ def analyze_workspace(args: argparse.Namespace) -> int:
         root=config.root,
         hidden_by_baseline=len(known),
         unknown_keep_rules=run.unknown_keep_rules,
+        scope=scope,
     )
     if args.format is ReportFormat.HTML:
         sources = SourceReader(config.general.fallback_encoding)
-        _deliver(
-            render_html(report, run.summary, sources, lang),
-            args.output or Path(DEFAULT_HTML_REPORT),
-            lang,
-        )
+        html = render_html(report, run.summary, sources, lang)
+        _deliver(html, args.output or _new_html_report(), lang)
     else:
         _deliver(render_text(report, lang), args.output, lang)
     failing = {FailOn.ANY: findings, FailOn.NEW: new, FailOn.NONE: []}[fail_on]
     return ExitCode.FINDINGS if failing else ExitCode.OK
+
+
+def _check_scope_paths(empty: Sequence[ScopePath]) -> None:
+    """Fail on an included path without symbols, which would report nothing; warn on others."""
+    message = "{option} {given}: no symbol of the analysis is defined there"
+    for item in empty:
+        if item.option == INCLUDE_OPTION:
+            raise ConfigError(message.format(option=item.option, given=item.given))
+    for item in empty:
+        print(f"warning: {message.format(option=item.option, given=item.given)}", file=sys.stderr)
+
+
+def default_html_report(now: datetime, directory: Path) -> Path:
+    """A new, empty report file in ``directory``, named by ``now``.
+
+    The file is created here, numbered if a report of that second exists, so
+    that two runs in the same second never write the same file.
+    """
+    stem = f"{_REPORT_PREFIX}{now.strftime(_REPORT_TIME)}"
+    candidate = directory / f"{stem}{_REPORT_SUFFIX}"
+    number = _FIRST_REPEAT
+    while True:
+        try:
+            candidate.touch(exist_ok=False)
+        except FileExistsError:
+            candidate = directory / f"{stem}_{number}{_REPORT_SUFFIX}"
+            number += 1
+        else:
+            return candidate
+
+
+def _new_html_report() -> Path:
+    folder = Path(DEFAULT_REPORT_FOLDER)
+    try:
+        folder.mkdir(exist_ok=True)
+        return default_html_report(datetime.now().astimezone(), folder)
+    except OSError as error:
+        raise ReportError(
+            f"cannot create a report in {folder.resolve()}: {error.strerror}"
+        ) from error
 
 
 def record_baseline(args: argparse.Namespace) -> int:
@@ -326,8 +396,11 @@ def record_baseline(args: argparse.Namespace) -> int:
     return ExitCode.OK
 
 
-def _run(config: WorkspaceConfig, jobs: int | None) -> AnalysisRun:
-    return run_analysis(config, workers=worker_count(config.general.jobs if jobs is None else jobs))
+def _run(
+    config: WorkspaceConfig, jobs: int | None, scope: ReportScope = WHOLE_WORKSPACE
+) -> AnalysisRun:
+    workers = worker_count(config.general.jobs if jobs is None else jobs)
+    return run_analysis(config, workers=workers, scope=scope)
 
 
 def _deliver(report: str, output: Path | None, lang: Language) -> None:

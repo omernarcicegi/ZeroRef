@@ -5,7 +5,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 
 from zeroref.analysis.analyzer import AnalysisResult, analyze
-from zeroref.analysis.rules import AnalysisPolicy
+from zeroref.analysis.rules import WHOLE_WORKSPACE, AnalysisPolicy, ReportScope, ScopePath
 from zeroref.config.schema import WorkspaceConfig
 from zeroref.discovery import SourceSet, discover_sources
 from zeroref.errors import ParseSetupError
@@ -26,6 +26,7 @@ class AnalysisRun:
     result: AnalysisResult
     summary: RunSummary
     unknown_keep_rules: tuple[UnknownKeepRule, ...]
+    empty_scope_paths: tuple[ScopePath, ...] = ()  # where no symbol of the analysis is defined
 
 
 def worker_count(requested: int) -> int:
@@ -33,7 +34,10 @@ def worker_count(requested: int) -> int:
     return requested or os.cpu_count() or 1
 
 
-def run_analysis(config: WorkspaceConfig, *, workers: int) -> AnalysisRun:
+def run_analysis(
+    config: WorkspaceConfig, *, workers: int, scope: ReportScope = WHOLE_WORKSPACE
+) -> AnalysisRun:
+    """Analyze the workspace; only symbols defined inside ``scope`` are reported."""
     sources = discover_sources(config)
     builder = IndexBuilder(sources, config)
     failures: list[JobFailure] = []
@@ -51,13 +55,16 @@ def run_analysis(config: WorkspaceConfig, *, workers: int) -> AnalysisRun:
         )
     index = builder.build(scan_text_mentions(sources, builder.inactive_ranges()))
     return AnalysisRun(
-        result=analyze(index, AnalysisPolicy.from_config(config)),
+        result=analyze(index, AnalysisPolicy.from_config(config, report_scope=scope)),
         summary=RunSummary(
             projects=len(config.projects),
             configurations=sum(len(project.configurations) for project in config.projects),
             translation_units=len(sources.jobs),
         ),
         unknown_keep_rules=tuple(_unknown_keep_rules(index, sources)),
+        empty_scope_paths=scope.paths_holding_none(
+            symbol.span.start.path for symbol in index.symbols()
+        ),
     )
 
 

@@ -104,11 +104,13 @@ Her bulgu, derleyici uyarısı biçiminde tek bir satırdır. Son satır özetti
 **Adım 4: İsterseniz HTML rapor üretin.**
 
 ```powershell
-zeroref analyze --format html --lang tr --output rapor.html
-start rapor.html
+zeroref analyze --format html --lang tr
+start zeroref-reports
 ```
 
-HTML rapor, her bulgunun yanında ilgili kaynak kod satırlarını da gösterir. Bu nedenle kurum dışına gönderilmemelidir.
+Rapor, komutun çalıştırıldığı klasördeki `zeroref-reports` klasörüne yazılır ve adını çalıştırıldığı tarih ile saatten alır, örneğin `zeroref-report_20261207_143015.html`. Böylece eski raporlar silinmez. İkinci komut bu klasörü açar; en yeni dosyayı açın. Komut, raporun tam yolunu da yazar (`rapor yazıldı: …`). Belirli bir dosya adı isterseniz `--output rapor.html` ekleyin.
+
+HTML rapor, her bulgunun yanında ilgili kaynak kod satırlarını da gösterir. Bu nedenle kurum dışına gönderilmemelidir. Proje git ile tutuluyorsa raporlar depoya girmesin diye `.gitignore` dosyasına `zeroref-reports/` satırını ekleyin. Ayrıştırma hataları raporun başında "Hatalar ve uyarılar (N)" adlı katlanmış bir bölümdedir; açmak için başlığına tıklayın.
 
 **Çift çekirdekli projeler** (CPU1, CPU2, CM): Projelerin ortak üst klasörüne geçin ve hepsini tek komutta verin: `zeroref init --from-ccs cpu1_projesi cpu2_projesi cm_projesi`.
 
@@ -133,6 +135,16 @@ main.c:24:32: note: 'gScale' burada, hatalı kodda kullanılıyor olabilir
 ```
 
 Bu satırlar bulgu değildir: çıkış kodunu etkilemez ve baseline'a yazılmaz. Sayıları özet satırının sonunda yazar, örneğin `bulgular: 1 (…); değerlendirilemeyen: 5`. HTML raporda "Değerlendirilemeyen semboller" adlı katlanmış bir bölümde listelenir; açmak için başlığına tıklayın. Eksik header eklenip DEGRADED uyarısı kaybolduğunda bu semboller normal şekilde değerlendirilir.
+
+**Raporu klasörlerle sınırlama:** Yalnızca bir klasördeki bulgular gerekiyorsa ya da eski kodun durduğu bir klasör rapora girmesin isteniyorsa `--include` ve `--exclude` kullanın:
+
+```powershell
+zeroref analyze --lang tr --include app --exclude app\legacy
+```
+
+`--include` yalnızca verilen klasörde ya da dosyada tanımlanmış sembolleri raporlar; `--exclude` verilen yerde tanımlanmış sembolleri rapordan çıkarır. İkisi de birden çok kez verilebilir ve yollar komutun çalıştırıldığı klasöre göredir. `*` içeren bir yol desen olarak okunur, örneğin `--exclude "*\legacy"`. Desen olmayan bir yol yoksa yazım hatası sayılır ve komut hata verir. `--include` ile verilen bir yolda analizdeki hiçbir sembol tanımlı değilse de komut hata verir, çünkü rapor boş kalırdı; `--exclude` için bu durumda yalnızca bir `warning:` satırı yazılır. Sınırlı bir raporda özet satırından önce `rapor kapsamı: dahil: app; hariç: app\legacy` satırı yer alır. Çıkış kodu yalnızca rapordaki bulgulara göre belirlenir.
+
+Dışarıda bırakılan klasördeki dosyalar yine okunur, yani oradaki kullanımlar sayılmaya devam eder. Örneğin yalnızca `app\legacy` içinde okunan bir değişken, `--exclude app\legacy` ile de "kullanılmıyor" diye raporlanmaz. Bir klasör hiç okunmasın isteniyorsa (örneğin hiç derlenmeyen kod) `zeroref.toml` dosyasının başına `exclude = ["app/legacy/**"]` gibi bir satır ekleyin.
 
 **Bilerek tutulan değişkenler:** Debugger'ın Expressions penceresinde izlenen ya da başka bir nedenle bilerek bırakılan bir değişken, kodda okunmadığı için doğru olarak raporlanır. Bunu susturmak için bildirimin satırına yorum ekleyin:
 

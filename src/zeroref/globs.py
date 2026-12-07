@@ -34,6 +34,10 @@ def is_absolute_pattern(pattern: str) -> bool:
     return pattern.startswith("/") or _WINDOWS_DRIVE.match(pattern) is not None
 
 
+def has_wildcards(text: str) -> bool:
+    return any(char in _GLOB_CHARACTERS for char in text)
+
+
 def escape_glob(text: str) -> str:
     """Make every character of ``text`` match literally, e.g. a path containing ``[``."""
     return "".join(f"[{char}]" if char in _GLOB_CHARACTERS else char for char in text)

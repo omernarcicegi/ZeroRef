@@ -88,6 +88,7 @@ class _FindingView:
 def render_html(report: Report, summary: RunSummary, sources: SourceReader, lang: Language) -> str:
     paths = PathFormatter(report.root)
     findings = [_view(finding, paths, sources, lang) for finding in report.result.findings]
+    diagnostics = diagnostic_lines(report, paths, lang)
     return (
         _environment()
         .get_template(_TEMPLATE)
@@ -96,7 +97,10 @@ def render_html(report: Report, summary: RunSummary, sources: SourceReader, lang
             label=_labels(lang),
             version=__version__,
             summary=summary,
-            diagnostics=diagnostic_lines(report, paths, lang),
+            diagnostics=diagnostics,
+            diagnostics_title=translate(
+                MessageKey.DIAGNOSTICS_SECTION, lang, count=len(diagnostics)
+            ),
             unevaluated=unevaluated_lines(report, paths, lang),
             unevaluated_title=translate(
                 MessageKey.UNEVALUATED_SECTION, lang, count=len(report.result.unevaluated)
