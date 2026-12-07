@@ -33,6 +33,7 @@ from zeroref.config.products import (
     install_dir_variable,
     matching_products,
     parse_products,
+    same_version,
 )
 from zeroref.config.schema import DEFAULT_SOURCE_GLOBS, VARIABLE_NAME
 from zeroref.discovery import file_kind
@@ -198,7 +199,8 @@ class _Context:
     installed: Sequence[InstalledProduct] = ()
     warnings: list[str] = field(default_factory=list)
     # The products the project builds with, by the variable of their install folder.
-    products: dict[str, ProductRequirement] = field(default_factory=dict)
+    # Build configurations may ask for different versions of one product.
+    products: dict[str, list[ProductRequirement]] = field(default_factory=dict)
 
     def warn(self, message: str) -> None:
         if message not in self.warnings:
@@ -206,12 +208,20 @@ class _Context:
 
     def require(self, entries: Iterable[str]) -> None:
         for requirement in parse_products(entries):
-            self.products.setdefault(install_dir_variable(requirement.name), requirement)
+            known = self.products.setdefault(install_dir_variable(requirement.name), [])
+            if not any(_same_release(requirement, other) for other in known):
+                known.append(requirement)
 
     def installed_product(self, variable: str) -> InstalledProduct | None:
-        """The installed product for an install folder variable, when exactly one fits."""
-        requirement = self.products.get(variable)
-        matches = () if requirement is None else matching_products(requirement, self.installed)
+        """The installed product for an install folder variable, when exactly one fits.
+
+        None as well when the build configurations ask for different versions, since
+        the variable has one value for all of them.
+        """
+        requirements = self.products.get(variable, [])
+        if len(requirements) != 1:
+            return None
+        matches = matching_products(requirements[0], self.installed)
         return matches[0] if len(matches) == 1 else None
 
 
@@ -675,34 +685,52 @@ def _finish(
 
 def _with_product_folders(project: ImportedProject, context: _Context) -> ImportedProject:
     """Set the install folders the project uses to the installed products that fit."""
+    variables = dict(project.variables)
+    candidates: dict[str, tuple[InstalledProduct, ...]] = {}
+    explained: set[str] = set()
+    for variable in sorted((project.used_variables() & context.products.keys()) - variables.keys()):
+        product = context.installed_product(variable)
+        if product is not None:
+            variables[variable] = product.root.as_posix()
+            continue
+        requirements = context.products[variable]
+        any_version = ProductRequirement(requirements[0].name, None)
+        same_name = matching_products(any_version, context.installed)
+        context.warn(_missing_product(requirements, variable, same_name))
+        explained.add(variable)
+        if same_name:
+            candidates[variable] = same_name
     unresolved = [
-        requirement.name
-        for variable, requirement in context.products.items()
-        if context.installed_product(variable) is None
+        requirements[0].name
+        for variable, requirements in context.products.items()
+        if variable not in explained and context.installed_product(variable) is None
     ]
     if unresolved:
         context.warn(
             f"the project uses CCS products ({', '.join(unresolved)}); include paths and "
             "symbols they add were not imported"
         )
-    variables = dict(project.variables)
-    candidates: dict[str, tuple[InstalledProduct, ...]] = {}
-    for variable in sorted((project.used_variables() & context.products.keys()) - variables.keys()):
-        product = context.installed_product(variable)
-        if product is not None:
-            variables[variable] = product.root.as_posix()
-            continue
-        requirement = context.products[variable]
-        same_name = matching_products(ProductRequirement(requirement.name, None), context.installed)
-        context.warn(_missing_product(requirement, variable, same_name))
-        if same_name:
-            candidates[variable] = same_name
     return replace(project, variables=variables, product_candidates=candidates)
 
 
+def _same_release(first: ProductRequirement, second: ProductRequirement) -> bool:
+    if first.version is None or second.version is None:
+        return first.version is second.version
+    return same_version(first.version, second.version)
+
+
 def _missing_product(
-    requirement: ProductRequirement, variable: str, same_name: Sequence[InstalledProduct]
+    requirements: Sequence[ProductRequirement],
+    variable: str,
+    same_name: Sequence[InstalledProduct],
 ) -> str:
+    if len(requirements) > 1:
+        return (
+            f"the build configurations use different versions of a CCS product "
+            f"({', '.join(map(str, requirements))}) and {variable} has one value for all of "
+            "them; set it to the one to use"
+        )
+    requirement = requirements[0]
     matches = matching_products(requirement, same_name)
     if len(matches) > 1:
         return (

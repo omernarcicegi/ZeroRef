@@ -631,7 +631,7 @@ def test_product_of_another_version_is_offered_but_not_used(
     assert INSTALL_DIR not in project.variables
     assert project.product_candidates == {INSTALL_DIR: (product,)}
     assert has_warning(project, "C2000WARE 5.2.0.00", "26.01.00.00", INSTALL_DIR, "--product-root")
-    assert has_warning(project, "CCS products (C2000WARE)")
+    assert not has_warning(project, "CCS products")
     assert has_warning(project, "${COM_TI_C2000WARE_INCLUDE_PATH}")
 
 
@@ -644,6 +644,25 @@ def test_product_installed_twice_is_not_chosen_between(sdk_project: Path, tmp_pa
     assert INSTALL_DIR not in project.variables
     assert project.product_candidates == {INSTALL_DIR: (first, second)}
     assert has_warning(project, "more than one folder", first.root.as_posix(), INSTALL_DIR)
+
+
+def test_configurations_with_two_versions_of_a_product_get_neither(
+    sdk_project: Path, tmp_path: Path
+) -> None:
+    cproject = sdk_project / ".cproject"
+    text = cproject.read_text(encoding="utf-8")
+    second = text.index('value="PRODUCTS=C2000WARE:5.2.0.00;"', text.index("CPU1_FLASH"))
+    cproject.write_text(
+        text[:second] + text[second:].replace("5.2.0.00", "5.4.0.00", 1), encoding="utf-8"
+    )
+    older = installed(tmp_path, "5.02.00.00")
+    newer = installed(tmp_path, "5.04.00.00")
+
+    (project,) = import_ccs_projects(sdk_project, installed=[older, newer])
+
+    assert INSTALL_DIR not in project.variables
+    assert project.product_candidates == {INSTALL_DIR: (older, newer)}
+    assert has_warning(project, "different versions", "5.2.0.00", "5.4.0.00", INSTALL_DIR)
 
 
 def test_product_that_is_not_installed_is_reported(sdk_project: Path) -> None:
@@ -684,3 +703,14 @@ def test_projectspec_product_without_a_version_takes_the_one_installed(
 
     assert projects[0].variables[INSTALL_DIR] == product.root.as_posix()
     assert "${SDK_ROOT}/driverlib" in configurations(projects[0])["CPU1_RAM"].include_dirs
+
+
+def test_product_listed_twice_is_required_once(ccs: Path, tmp_path: Path) -> None:
+    spec = ccs / "examples/blinky/CCS/blinky.projectspec"
+    edit(spec, 'products="sysconfig;C2000WARE"', 'products="C2000WARE;sysconfig;C2000WARE"')
+    edit(spec, "-I${DLIB_ROOT}", "-I${SDK_ROOT}/driverlib")
+    product = installed(tmp_path, "26.01.00.00")
+
+    projects = import_ccs_projects(spec, installed=[product])
+
+    assert projects[0].variables[INSTALL_DIR] == product.root.as_posix()
