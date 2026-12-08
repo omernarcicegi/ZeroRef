@@ -39,6 +39,7 @@ MESSAGES = {
     MessageKey.REPORT_WRITTEN: "rapor yazıldı: {path}",
     MessageKey.BASELINE_WRITTEN: "baseline yazıldı: {path} (bulgu: {count})",
     MessageKey.REPORT_TITLE: "ZeroRef raporu",
+    MessageKey.DEVELOPED_BY: "Geliştiren: {name}",
     MessageKey.VERSION: "Sürüm",
     MessageKey.PROJECTS: "Projeler",
     MessageKey.CONFIGURATIONS: "Derleme konfigürasyonları",
