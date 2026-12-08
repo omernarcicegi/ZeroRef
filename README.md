@@ -7,8 +7,8 @@ struct members, global variables and static variables that are never used, or
 that are written but never read. It only reports; it never changes the code.
 It works from the command line, independent of Code Composer Studio.
 
-> **Status:** v0.1.0, the first release. The install and first-run guide is in
-> Turkish: [docs/install.tr.md](docs/install.tr.md).
+> **Status:** v0.1.0, the first release. Install and first steps:
+> [docs/install.en.md](docs/install.en.md) (Turkish: [docs/install.tr.md](docs/install.tr.md)).
 
 ## License
 
