@@ -33,6 +33,7 @@ class MessageKey(StrEnum):
     REPORT_WRITTEN = "report_written"
     BASELINE_WRITTEN = "baseline_written"
     REPORT_TITLE = "report_title"
+    DEVELOPED_BY = "developed_by"
     VERSION = "version"
     PROJECTS = "projects"
     CONFIGURATIONS = "configurations"

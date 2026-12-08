@@ -1,5 +1,6 @@
 import dataclasses
 import re
+from importlib.metadata import metadata
 from pathlib import Path
 
 import pytest
@@ -152,6 +153,18 @@ def test_report_shows_the_version_and_the_inputs(ws: Workspace) -> None:
 
     assert __version__ in html
     assert re.search(r"Translation units</dt>\s*<dd>3</dd>", html)
+
+
+@pytest.mark.parametrize(
+    ("lang", "label"), [(Language.EN, "Developed by "), (Language.TR, "Geliştiren: ")]
+)
+def test_report_names_the_developer_under_the_title(
+    ws: Workspace, lang: Language, label: str
+) -> None:
+    html = render(ws, unit(ws), lang=lang)
+
+    developer = f"{label}{metadata('zeroref')['Author']}"
+    assert html.index("</h1>") < html.index(developer) < html.index('<dl class="inputs">')
 
 
 @pytest.mark.parametrize(

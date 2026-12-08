@@ -30,6 +30,7 @@ main { max-width: 1100px; margin: 0 auto; }
 .top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
   gap: 8px 16px; margin: 0 0 12px; }
 h1 { font-size: 22px; margin: 0; }
+.developer { margin: 2px 0 0; font-size: 13px; color: var(--muted); }
 .theme { min-height: 32px; margin-left: auto; padding: 4px 12px; background: var(--panel);
   color: var(--fg); border: 1px solid var(--border); border-radius: 6px; font: inherit;
   cursor: pointer; }
@@ -70,7 +71,10 @@ pre .number { display: inline-block; min-width: 4ch; margin-right: 12px; text-al
 <body>
 <main>
 <div class="top">
-  <h1>{{ label("REPORT_TITLE") }}</h1>
+  <div>
+    <h1>{{ label("REPORT_TITLE") }}</h1>
+    <p class="developer">{{ developer }}</p>
+  </div>
   <button id="theme" class="theme" type="button" data-light="{{ label("THEME_LIGHT") }}" data-dark="{{ label("THEME_DARK") }}" hidden>{{ label("THEME_DARK") }}</button>
 </div>
 <dl class="inputs">

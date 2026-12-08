@@ -39,6 +39,7 @@ MESSAGES = {
     MessageKey.REPORT_WRITTEN: "report written to {path}",
     MessageKey.BASELINE_WRITTEN: "baseline written to {path} (findings: {count})",
     MessageKey.REPORT_TITLE: "ZeroRef report",
+    MessageKey.DEVELOPED_BY: "Developed by {name}",
     MessageKey.VERSION: "Version",
     MessageKey.PROJECTS: "Projects",
     MessageKey.CONFIGURATIONS: "Build configurations",

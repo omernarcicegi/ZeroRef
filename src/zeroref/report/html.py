@@ -8,6 +8,7 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from functools import cache
+from importlib.metadata import metadata
 
 from jinja2 import Environment, PackageLoader, StrictUndefined
 
@@ -30,6 +31,8 @@ from zeroref.report import (
 )
 
 _TEMPLATE = "report.html.j2"
+# The author field of pyproject.toml, so that the name lives in one place.
+_DEVELOPER = metadata("zeroref")["Author"]
 # Clang ends a line at CR LF, LF or a lone CR, and nowhere else.
 _LINE_BREAK = re.compile(r"\r\n|\r|\n")
 # Lines of source shown before and after the line of a finding.
@@ -95,6 +98,7 @@ def render_html(report: Report, summary: RunSummary, sources: SourceReader, lang
             lang=lang.value,
             label=_labels(lang),
             version=__version__,
+            developer=translate(MessageKey.DEVELOPED_BY, lang, name=_DEVELOPER),
             summary=summary,
             configurations=[
                 f"{item.project}: {configuration_entry(item, lang)}"
