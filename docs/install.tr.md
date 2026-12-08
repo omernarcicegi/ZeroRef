@@ -42,7 +42,7 @@ powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | ie
 **Adım 3: ZeroRef'i kurun.**
 
 ```powershell
-uv tool install https://github.com/omernarcicegi/ZeroRef/archive/refs/heads/main.zip
+uv tool install https://github.com/omernarcicegi/ZeroRef/archive/refs/tags/v0.1.0.zip
 ```
 
 **Adım 4: Kurulumu kontrol edin.**
@@ -51,7 +51,7 @@ uv tool install https://github.com/omernarcicegi/ZeroRef/archive/refs/heads/main
 zeroref --version
 ```
 
-Çıktı `zeroref 0.0.0` olmalıdır; henüz sürüm yayımlanmadığı için numara böyle. "zeroref tanınmıyor" hatası alırsanız `uv tool update-shell` komutunu çalıştırıp PowerShell'i yeniden açın.
+Çıktı `zeroref 0.1.0` olmalıdır. "zeroref tanınmıyor" hatası alırsanız `uv tool update-shell` komutunu çalıştırıp PowerShell'i yeniden açın.
 
 **Adım 5: Küçük bir deneme yapın.** Aşağıdaki komutlar, kullanılmayan bir değişken içeren tek dosyalık bir proje oluşturup analiz eder:
 
@@ -221,7 +221,7 @@ Yollarda ters bölü (`\`) yerine düz bölü (`/`) kullanın; ters bölü bu do
 
 ```powershell
 py -m venv C:\zeroref
-C:\zeroref\Scripts\pip install https://github.com/omernarcicegi/ZeroRef/archive/refs/heads/main.zip
+C:\zeroref\Scripts\pip install https://github.com/omernarcicegi/ZeroRef/archive/refs/tags/v0.1.0.zip
 C:\zeroref\Scripts\zeroref --version
 ```
 
@@ -229,10 +229,10 @@ Bu yolla kurulan ZeroRef `C:\zeroref\Scripts\zeroref` tam yoluyla çalıştırı
 
 **Bilgisayarın internet erişimi yoksa:** Haber verin; internetli bir bilgisayarda bütün bağımlılıkları içeren çevrimdışı bir kurulum paketi hazırlanabilir.
 
-**Güncelleme:** Yeni düzeltmeleri almak için:
+**Güncelleme:** Yayımlanan sürümler https://github.com/omernarcicegi/ZeroRef/releases sayfasındadır. Yeni bir sürümü kurmak için aşağıdaki komutta `v0.1.0` yerine o sürümün numarasını yazın:
 
 ```powershell
-uv tool install --force --reinstall --refresh https://github.com/omernarcicegi/ZeroRef/archive/refs/heads/main.zip
+uv tool install --force --reinstall --refresh https://github.com/omernarcicegi/ZeroRef/archive/refs/tags/v0.1.0.zip
 ```
 
 ## Geri bildirim
