@@ -212,26 +212,45 @@ def test_a_limited_report_names_its_scope_with_the_totals(ws: Workspace) -> None
 
 
 OWN_SCRIPTS = 2  # the filters and the theme button
-THEME_BUTTON = re.compile(r'<button id="theme" class="theme" type="button"([^>]*)>([^<]*)</button>')
+THEME_BUTTON = re.compile(
+    r'<button id="theme" class="theme" type="button"([^>]*)>(.*?)</button>', re.DOTALL
+)
+THEME_ICON = re.compile(r'<svg class="(\w+)" viewBox="0 0 24 24" aria-hidden="true">')
 DARK_COLORS = re.compile(r"\{\s*color-scheme: dark;([^}]*)\}")
 
 
 @pytest.mark.parametrize(
     ("lang", "light", "dark"),
-    [(Language.EN, "Light theme", "Dark theme"), (Language.TR, "Açık tema", "Koyu tema")],
+    [
+        (Language.EN, "Switch to light theme", "Switch to dark theme"),
+        (Language.TR, "Açık temaya geç", "Koyu temaya geç"),
+    ],
 )
-def test_a_theme_button_names_both_themes_and_stays_hidden_until_its_script_runs(
+def test_the_theme_button_is_an_icon_named_by_both_themes_and_hidden_until_its_script_runs(
     ws: Workspace, lang: Language, light: str, dark: str
 ) -> None:
-    # The script names the theme a click switches to; without scripts the
-    # report still follows the theme of the system.
-    button = THEME_BUTTON.search(render(ws, unit(ws), lang=lang))
+    # The script shows the icon and the name of the theme a click switches to;
+    # without scripts the report still follows the theme of the system.
+    html = render(ws, unit(ws), lang=lang)
+
+    button = THEME_BUTTON.search(html)
 
     assert button is not None
-    assert (button.group(1), button.group(2)) == (
-        f' data-light="{light}" data-dark="{dark}" hidden',
-        dark,
+    # The button's own display rule would otherwise show it despite hidden.
+    assert ".theme[hidden] { display: none; }" in html
+    attributes, content = button.groups()
+    assert attributes == (
+        f' data-light="{light}" data-dark="{dark}" aria-label="{dark}" title="{dark}" hidden'
     )
+    assert THEME_ICON.findall(content) == ["sun", "moon"]
+    assert re.sub(r"<[^>]*>", "", content).strip() == ""
+
+
+def test_the_theme_switch_animates_only_when_motion_is_welcome(ws: Workspace) -> None:
+    html = render(ws, Unit())
+
+    assert 'matchMedia("(prefers-reduced-motion: reduce)")' in html
+    assert "document.startViewTransition" in html
 
 
 def test_a_report_without_findings_has_the_theme_button_and_its_script(ws: Workspace) -> None:
