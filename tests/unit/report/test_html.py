@@ -265,15 +265,16 @@ def test_the_theme_button_is_an_icon_named_by_both_themes_and_hidden_until_its_s
     assert re.sub(r"<[^>]*>", "", content).strip() == ""
 
 
-def test_the_theme_switch_animates_only_when_motion_is_welcome(ws: Workspace) -> None:
-    # The page has no JavaScript test runner; the script's behavior was
-    # checked in a browser, and this pins the guard that skips the animation.
+def test_the_theme_switches_at_once_without_an_animation(ws: Workspace) -> None:
+    # A view transition made the switch slow on large reports, so a click
+    # changes the theme directly.
     html = render(ws, Unit())
 
-    assert 'var reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");' in html
+    assert "startViewTransition" not in html
+    assert "view-transition" not in html
     assert re.search(
-        r"if \(reducedMotion\.matches \|\| !document\.startViewTransition\) \{\s*"
-        r"switchTheme\(\);\s*return;\s*\}",
+        r'button\.addEventListener\("click", function \(\) \{\s*'
+        r'root\.setAttribute\("data-theme", isDark\(\) \? "light" : "dark"\);\s*show\(\);\s*\}\);',
         html,
     )
 

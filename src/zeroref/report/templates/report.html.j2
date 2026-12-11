@@ -53,9 +53,6 @@ main { max-width: 1100px; margin: 0 auto; }
 /* The icon shows the theme a click switches to. */
 .theme .sun, .theme[data-current="dark"] .moon { display: none; }
 .theme[data-current="dark"] .sun { display: block; }
-/* The new theme spreads from the button as a circle; the script animates it. */
-html.theme-switch::view-transition-old(root) { animation: none; }
-html.theme-switch::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
 h2 { font-size: 16px; margin: 24px 0 8px; }
 dl.inputs { display: grid; grid-template-columns: max-content auto; gap: 2px 16px; margin: 0; }
 dl.inputs dt { color: var(--muted); }
@@ -242,9 +239,6 @@ pre .number { display: inline-block; min-width: 4ch; margin-right: 12px; text-al
   var root = document.documentElement;
   var button = document.getElementById("theme");
   var systemDark = window.matchMedia("(prefers-color-scheme: dark)");
-  var reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
-  var SWITCH_MILLISECONDS = 560;
-  var latestSwitch = null;
   function isDark() {
     var chosen = root.getAttribute("data-theme");
     return chosen ? chosen === "dark" : systemDark.matches;
@@ -257,41 +251,9 @@ pre .number { display: inline-block; min-width: 4ch; margin-right: 12px; text-al
     button.setAttribute("aria-label", name);
     button.setAttribute("title", name);
   }
-  function switchTheme() {
+  button.addEventListener("click", function () {
     root.setAttribute("data-theme", isDark() ? "light" : "dark");
     show();
-  }
-  button.addEventListener("click", function () {
-    if (reducedMotion.matches || !document.startViewTransition) {
-      switchTheme();
-      return;
-    }
-    var box = button.getBoundingClientRect();
-    var x = box.left + box.width / 2;
-    var y = box.top + box.height / 2;
-    var radius = Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y));
-    root.classList.add("theme-switch");
-    var transition = document.startViewTransition(switchTheme);
-    latestSwitch = transition;
-    transition.ready.then(function () {
-      root.animate(
-        { clipPath: ["circle(0px at " + x + "px " + y + "px)",
-          "circle(" + radius + "px at " + x + "px " + y + "px)"] },
-        { duration: SWITCH_MILLISECONDS,
-          easing: getComputedStyle(root).getPropertyValue("--easing").trim(),
-          pseudoElement: "::view-transition-new(root)" }
-      );
-    }, function () {
-      // A newer click skipped this animation; a failed switch is reported below.
-    });
-    // An earlier, skipped switch must not end the animation of a newer one.
-    var end = function () {
-      if (latestSwitch === transition) { root.classList.remove("theme-switch"); }
-    };
-    transition.finished.then(end, function (error) {
-      end();
-      console.error("ZeroRef: the theme could not be switched", error);
-    });
   });
   // Older browsers lack addEventListener here; the button still works there.
   if (systemDark.addEventListener) {
