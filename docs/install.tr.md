@@ -121,7 +121,7 @@ start zeroref-reports
 
 Rapor, komutun çalıştırıldığı klasördeki `zeroref-reports` klasörüne yazılır ve adını çalıştırıldığı tarih ile saatten alır, örneğin `zeroref-report_20261207_143015.html`. Böylece eski raporlar silinmez. İkinci komut bu klasörü açar; en yeni dosyayı açın. Komut, raporun tam yolunu da yazar (`rapor yazıldı: …`). Belirli bir dosya adı isterseniz `--output rapor.html` ekleyin.
 
-HTML rapor, her bulgunun yanında ilgili kaynak kod satırlarını da gösterir. Bu nedenle kurum dışına gönderilmemelidir. Proje git ile tutuluyorsa raporlar depoya girmesin diye `.gitignore` dosyasına `zeroref-reports/` satırını ekleyin. Ayrıştırma hataları raporun başında "Hatalar ve uyarılar (N)" adlı katlanmış bir bölümdedir; açmak için başlığına tıklayın. Rapor bilgisayarın açık ya da koyu temasıyla açılır. Sağ üstteki "Koyu tema" ya da "Açık tema" düğmesi temayı yalnızca açık olan sayfa için değiştirir.
+HTML rapor, her bulgunun yanında ilgili kaynak kod satırlarını da gösterir. Bu nedenle kurum dışına gönderilmemelidir. Proje git ile tutuluyorsa raporlar depoya girmesin diye `.gitignore` dosyasına `zeroref-reports/` satırını ekleyin. Ayrıştırma hataları raporun başında "Hatalar ve uyarılar (N)" adlı katlanmış bir bölümdedir; açmak için başlığına tıklayın. Rapor bilgisayarın açık ya da koyu temasıyla açılır. Sağ üstteki ay ya da güneş simgeli düğme temayı yalnızca açık olan sayfa için değiştirir.
 
 **Çift çekirdekli projeler** (CPU1, CPU2, CM): Projelerin ortak üst klasörüne geçin ve hepsini tek komutta verin: `zeroref init --from-ccs cpu1_projesi cpu2_projesi cm_projesi`.
 

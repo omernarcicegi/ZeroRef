@@ -123,7 +123,7 @@ start zeroref-reports
 
 The report is written into the `zeroref-reports` folder of the folder you run the command in, and is named after the date and time of the run, for example `zeroref-report_20261207_143015.html`. Older reports are therefore kept. The second command opens this folder; open the newest file. The command also prints the full path of the report (`report written to …`). For a file name of your own, add `--output report.html`.
 
-The HTML report shows the source lines of each finding. Do not send it outside your organization. If the project is kept in git, add the line `zeroref-reports/` to `.gitignore` so that reports stay out of the repository. Parse errors are in a folded section named "Errors and warnings (N)" at the top of the report; click its title to open it. The report opens in the light or dark theme of the computer. The "Dark theme" or "Light theme" button at the top right changes the theme for the open page only.
+The HTML report shows the source lines of each finding. Do not send it outside your organization. If the project is kept in git, add the line `zeroref-reports/` to `.gitignore` so that reports stay out of the repository. Parse errors are in a folded section named "Errors and warnings (N)" at the top of the report; click its title to open it. The report opens in the light or dark theme of the computer. The moon or sun button at the top right changes the theme for the open page only.
 
 **Dual-core projects** (CPU1, CPU2, CM): go to the folder that holds the projects and give them all in one command: `zeroref init --from-ccs cpu1_project cpu2_project cm_project`.
 
