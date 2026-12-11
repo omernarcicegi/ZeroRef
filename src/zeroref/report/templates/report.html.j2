@@ -9,6 +9,7 @@
   color-scheme: light;
   --bg: #ffffff; --fg: #1f2328; --muted: #59636e; --border: #d1d9e0;
   --panel: #f6f8fa; --target: #fff8c5; --error: #cf222e; --tag: #ddf4ff; --caution: #ffebe9;
+  --accent: #0969da;
 }
 /* The theme button overrides the system theme; both give the same dark colors. */
 @media (prefers-color-scheme: dark) {
@@ -16,12 +17,14 @@
     color-scheme: dark;
     --bg: #0d1117; --fg: #e6edf3; --muted: #9198a1; --border: #3d444d;
     --panel: #151b23; --target: #3b2e00; --error: #ff7b72; --tag: #0c2d6b; --caution: #4c1a1d;
+    --accent: #4493f8;
   }
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
   --bg: #0d1117; --fg: #e6edf3; --muted: #9198a1; --border: #3d444d;
   --panel: #151b23; --target: #3b2e00; --error: #ff7b72; --tag: #0c2d6b; --caution: #4c1a1d;
+  --accent: #4493f8;
 }
 * { box-sizing: border-box; }
 body { margin: 0; padding: 16px; background: var(--bg); color: var(--fg);
@@ -29,7 +32,14 @@ body { margin: 0; padding: 16px; background: var(--bg); color: var(--fg);
 main { max-width: 1100px; margin: 0 auto; }
 .top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
   gap: 8px 16px; margin: 0 0 12px; }
-h1 { font-size: 22px; margin: 0; }
+.logo { display: flex; align-items: center; gap: 8px; margin: 0;
+  font: 700 24px/1 ui-monospace, Menlo, Consolas, monospace; letter-spacing: -0.01em; }
+.logo .mark { width: 22px; height: 32px; flex: none; fill: none; stroke: var(--accent);
+  stroke-width: 2.6; stroke-linecap: round; }
+.logo .bracket { color: var(--muted); font-weight: 400; }
+.logo .ref { color: var(--accent); }
+.visually-hidden { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0;
+  overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 .developer { margin: 2px 0 0; font-size: 13px; color: var(--muted); }
 .theme { width: 44px; height: 44px; display: inline-grid; place-items: center; flex: none;
   margin-left: auto; padding: 0; background: transparent; color: var(--fg); border: 0;
@@ -83,7 +93,11 @@ pre .number { display: inline-block; min-width: 4ch; margin-right: 12px; text-al
 <main>
 <div class="top">
   <div>
-    <h1>{{ label("REPORT_TITLE") }}</h1>
+    <h1 class="logo">
+      <svg class="mark" viewBox="0 0 22 32" aria-hidden="true"><rect x="3" y="3" width="16" height="26" rx="8"/><path d="M6.5 23.5L15.5 8.5"/></svg>
+      <span class="wordmark" aria-hidden="true"><span class="bracket">&lt;</span>Zero<span class="ref">Ref</span><span class="bracket">/&gt;</span></span>
+      <span class="visually-hidden">{{ label("REPORT_TITLE") }}</span>
+    </h1>
     <p class="developer">{{ developer }}</p>
   </div>
   <button id="theme" class="theme" type="button" data-light="{{ label("THEME_LIGHT") }}" data-dark="{{ label("THEME_DARK") }}" aria-label="{{ label("THEME_DARK") }}" title="{{ label("THEME_DARK") }}" hidden>

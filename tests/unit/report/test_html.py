@@ -156,6 +156,25 @@ def test_report_shows_the_version_and_the_inputs(ws: Workspace) -> None:
 
 
 @pytest.mark.parametrize(
+    ("lang", "title"), [(Language.EN, "ZeroRef report"), (Language.TR, "ZeroRef raporu")]
+)
+def test_the_heading_is_the_logo_and_still_reads_as_the_report_title(
+    ws: Workspace, lang: Language, title: str
+) -> None:
+    html = render(ws, unit(ws), lang=lang)
+
+    heading = re.search(r'<h1 class="logo">(.*?)</h1>', html, re.DOTALL)
+    wordmark = re.search(r'<span class="wordmark" aria-hidden="true">(.*)</span>\s*<span', html)
+
+    assert heading is not None
+    assert wordmark is not None
+    assert f"<title>{title}</title>" in html
+    assert '<svg class="mark" viewBox="0 0 22 32" aria-hidden="true">' in heading.group(1)
+    assert re.sub(r"<[^>]*>", "", wordmark.group(1)) == "&lt;ZeroRef/&gt;"
+    assert f'<span class="visually-hidden">{title}</span>' in heading.group(1)
+
+
+@pytest.mark.parametrize(
     ("lang", "label"), [(Language.EN, "Developed by "), (Language.TR, "Geliştiren: ")]
 )
 def test_report_names_the_developer_under_the_title(
